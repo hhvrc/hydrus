@@ -77,8 +77,12 @@ class FilesMaintenanceManager( ClientDaemons.ManagerWithMainLoop ):
         
         self._reset_background_event = threading.Event()
         
+        self._last_refresh_numbers_signal_time = HydrusTime.GetNow()
+        self._jobs_done_since_last_refresh_numbers_signal = 0
+        
         self._controller.sub( self, 'NotifyNewOptions', 'notify_new_options' )
         self._controller.sub( self, 'Wake', 'checkbox_manager_inverted' )
+        self._controller.sub( self, 'Wake', 'notify_new_file_maintenance_work' )
         
     
     def _AbleToDoBackgroundMaintenance( self ):
@@ -476,6 +480,23 @@ class FilesMaintenanceManager( ClientDaemons.ManagerWithMainLoop ):
         except HydrusExceptions.FileMissingException:
             
             return None
+            
+        
+    
+    def _GetDesiredWorkPeriod( self ) -> float:
+        
+        return 10.0
+        
+    
+    def _GetWaitPeriod( self, expected_work_period: float, actual_work_period: float, still_work_to_do: bool ) -> float:
+        
+        if still_work_to_do:
+            
+            return 0.5
+            
+        else:
+            
+            return 600.0
             
         
     
@@ -1310,7 +1331,8 @@ class FilesMaintenanceManager( ClientDaemons.ManagerWithMainLoop ):
                 
                 while True:
                     
-                    hashes_to_job_types = self._controller.Read( 'file_maintenance_get_jobs', mandated_job_types )
+                    # currently gets blocks of 256 files' jobs at a time
+                    hashes_to_job_types = self._controller.Read( 'file_maintenance_get_jobs', job_types = mandated_job_types )
                     
                     if len( hashes_to_job_types ) == 0:
                         
@@ -1385,9 +1407,9 @@ class FilesMaintenanceManager( ClientDaemons.ManagerWithMainLoop ):
         return 'file maintenance'
         
     
-    def _DoSingleLoop( self ):
+    def _DoSingleLoop( self, desired_work_period: float ) -> bool:
         
-        # TODO: locking on CheckShutdown is lax, let's be good and smooth it all out
+        # TODO: This 'wait on maintenance' stuff is a pain. the bandwidth stuff is fun but let's just move to desired work time and pauses m8
         
         def wait_on_maintenance():
             
@@ -1418,21 +1440,15 @@ class FilesMaintenanceManager( ClientDaemons.ManagerWithMainLoop ):
                 
             
         
-        self._CheckShutdown()
-        
-        did_work = False
+        still_work_to_do = False
         
         with self._maintenance_lock:
             
-            hashes_to_job_types = self._controller.Read( 'file_maintenance_get_jobs' )
+            hashes_to_job_types = self._controller.Read( 'file_maintenance_get_jobs', limit = 16 )
             
             if len( hashes_to_job_types ) > 0:
                 
-                did_work = True
-                
                 job_status = ClientThreading.JobStatus()
-                
-                i = 0
                 
                 try:
                     
@@ -1461,37 +1477,24 @@ class FilesMaintenanceManager( ClientDaemons.ManagerWithMainLoop ):
                     
                     time.sleep( 0.0001 )
                     
-                    i += 1
+                finally:
                     
-                    if i % 100 == 0:
+                    self._jobs_done_since_last_refresh_numbers_signal += 1
+                    
+                    if self._jobs_done_since_last_refresh_numbers_signal > 100 and HydrusTime.TimeHasPassed( self._last_refresh_numbers_signal_time + 10 ):
                         
                         self._controller.pub( 'notify_files_maintenance_done' )
                         
+                        self._last_refresh_numbers_signal_time = HydrusTime.GetNow()
+                        self._jobs_done_since_last_refresh_numbers_signal = 0
+                        
                     
-                    self._CheckShutdown()
-                    
-                finally:
-                    
-                    self._controller.pub( 'notify_files_maintenance_done' )
-                    
+                
+                still_work_to_do = True
                 
             
         
-        if did_work:
-            
-            wake_event = self._wake_from_work_sleep_event
-            wait_time = 0.5
-            
-        else:
-            
-            wake_event = self._wake_from_idle_sleep_event
-            wait_time = 600
-            
-        
-        wake_event.wait( wait_time )
-        
-        self._wake_from_work_sleep_event.clear()
-        self._wake_from_idle_sleep_event.clear()
+        return still_work_to_do
         
     
     def NotifyNewOptions( self ):

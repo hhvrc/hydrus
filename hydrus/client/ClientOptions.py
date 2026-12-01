@@ -392,6 +392,8 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             'tag_suggestions_related_tags_search_siblings_and_parents_default' : True,
             'do_new_hide_terminal_subprocess_tech_on_windows' : True,
             'test_session_exit_signal' : False,
+            'curl_cffi_strip_hydrus_user_agent' : True, # Move these two guys to per-domain settings too, can be just the one bool then
+            'curl_cffi_strip_hydrus_user_agent_only_if_global' : False,
         }
         
         #
@@ -621,6 +623,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             'page_sidebar_alignment' : CC.DIRECTION_LEFT,
             'treeview_indentation' : 20,
             'treeview_row_height' : 20,
+            'session_cookie_last_touched_timeout_seconds' : 3600 * 36
         }
         
         self._dictionary[ 'floats' ] = {
@@ -681,6 +684,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             'command_palette_limit_history_results' : 10,
             'command_palette_limit_favourite_searches_results' : None,
             'treeview_alignment' : None,
+            'threshold_for_dropping_seekbar_media_to_bottom' : 20,
         }
         
         #
@@ -1802,7 +1806,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             
         
     
-    def GetNoneableInteger( self, name ):
+    def GetNoneableInteger( self, name: str ) -> int | None:
         
         with self._lock:
             
@@ -2009,7 +2013,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             
             try:
                 
-                fallback = [ CG.client_controller.executable_manager.GetOSLaunchFileCallable().GetIdAndName() ]
+                fallback = [ CG.client_controller.executable_manager.GetOSLaunchFileCallableSocket().GetIdAndName() ]
                 
             except Exception as e:
                 
@@ -2040,7 +2044,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             
             try:
                 
-                fallback = [ CG.client_controller.executable_manager.GetOSLaunchURLCallable().GetIdAndName() ]
+                fallback = [ CG.client_controller.executable_manager.GetOSLaunchURLCallableSocket().GetIdAndName() ]
                 
             except Exception as e:
                 
@@ -2062,7 +2066,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             
             try:
                 
-                fallback = [ CG.client_controller.executable_manager.GetOSLaunchFileCallable().GetIdAndName() ]
+                fallback = [ CG.client_controller.executable_manager.GetOSLaunchFileCallableSocket().GetIdAndName() ]
                 
             except Exception as e:
                 
@@ -2414,7 +2418,7 @@ class ClientOptions( HydrusSerialisable.SerialisableBase ):
             
         
     
-    def SetNoneableInteger( self, name, value ):
+    def SetNoneableInteger( self, name: str, value: int | None ):
         
         with self._lock:
             

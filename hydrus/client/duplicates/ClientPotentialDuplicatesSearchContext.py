@@ -1,7 +1,9 @@
 import collections
+import collections.abc
 import math
 import random
 import threading
+import typing
 
 from hydrus.core import HydrusSerialisable
 from hydrus.core import HydrusLists
@@ -24,21 +26,37 @@ PAIRS_UPDATE_DELETE_PAIRS = 1
 PAIRS_UPDATE_DELETE_PAIRS_BY_MEDIA_ID = 2
 PAIRS_UPDATE_ADD_ROWS = 3
 
+# we're making this as an experiment to cut down on memory use
+# make this guy tight and efficient, read-only, and then as we spam things around we'll be re-using the same guy rather than making another 2 million tuples
+class PotentialIdPairAndDistance( typing.NamedTuple ):
+    smaller_media_id: int
+    larger_media_id: int
+    distance: int
+
+SORT_STATUS_UNKNOWN = 0
+SORT_STATUS_FAST_SEARCH = 1
+SORT_STATUS_RICH_ESTIMATE = 2
+
 class PotentialDuplicateIdPairsAndDistances( object ):
     
-    def __init__( self, potential_id_pairs_and_distances: collections.abc.Collection[ tuple[ int, int, int ] ] ):
+    def __init__( self, potential_id_pairs_and_distances: collections.abc.Collection[ PotentialIdPairAndDistance ], sort_status = SORT_STATUS_UNKNOWN ):
         
         self._potential_id_pairs_and_distances = list( potential_id_pairs_and_distances )
         
         self._media_ids_to_other_media_ids_to_distances = collections.defaultdict( dict )
+        self._media_ids_to_pertinent_rows: collections.defaultdict[ int, list[ PotentialIdPairAndDistance ] ] = collections.defaultdict( list )
         self._mapping_initialised = False
         
+        self._pending_delete_pairs = set()
+        
         self._current_search_block_size = POTENTIAL_DUPLICATE_PAIRS_BLOCK_SIZE_GUIDELINE
+        
+        self._sort_status = sort_status
         
     
     def __len__( self ):
         
-        return len( self._potential_id_pairs_and_distances )
+        return len( self._potential_id_pairs_and_distances ) - len( self._pending_delete_pairs )
         
     
     def _AddToMappingIfInitialised( self, rows ):
@@ -48,10 +66,25 @@ class PotentialDuplicateIdPairsAndDistances( object ):
             return
             
         
-        for ( smaller_media_id, larger_media_id, distance ) in rows:
+        for row in rows:
+            
+            self._media_ids_to_pertinent_rows[ row.smaller_media_id ].append( row )
+            self._media_ids_to_pertinent_rows[ row.larger_media_id ].append( row )
+            
+            ( smaller_media_id, larger_media_id, distance ) = row
             
             self._media_ids_to_other_media_ids_to_distances[ smaller_media_id ][ larger_media_id ] = distance
             self._media_ids_to_other_media_ids_to_distances[ larger_media_id ][ smaller_media_id ] = distance
+            
+        
+    
+    def _ClearMapping( self ):
+        
+        if self._mapping_initialised:
+            
+            self._media_ids_to_pertinent_rows = collections.defaultdict( list )
+            self._media_ids_to_other_media_ids_to_distances = collections.defaultdict( dict )
+            self._mapping_initialised = False
             
         
     
@@ -64,10 +97,49 @@ class PotentialDuplicateIdPairsAndDistances( object ):
         
         for ( deletee_smaller_media_id, deletee_larger_media_id ) in deletee_pairs:
             
-            for ( deletee_media_id_a, deletee_media_id_b ) in [
-                ( deletee_smaller_media_id, deletee_larger_media_id ),
-                ( deletee_larger_media_id, deletee_smaller_media_id ),
+            for ( deletee_media_id_a, deletee_media_id_b, a_is_smaller ) in [
+                ( deletee_smaller_media_id, deletee_larger_media_id, True ),
+                ( deletee_larger_media_id, deletee_smaller_media_id, False ),
             ]:
+                
+                if deletee_media_id_a in self._media_ids_to_pertinent_rows:
+                    
+                    pertinent_rows = self._media_ids_to_pertinent_rows[ deletee_media_id_a ]
+                    
+                    if a_is_smaller:
+                        
+                        hit_a_deletee_row = True in ( row.larger_media_id == deletee_media_id_b for row in pertinent_rows )
+                        
+                    else:
+                        
+                        hit_a_deletee_row = True in ( row.smaller_media_id == deletee_media_id_b for row in pertinent_rows )
+                        
+                    
+                    if not hit_a_deletee_row:
+                        
+                        continue
+                        
+                    
+                    # ok we are deleting something
+                    
+                    if a_is_smaller:
+                        
+                        new_pertinent_rows = [ row for row in pertinent_rows if row.larger_media_id != deletee_media_id_b ]
+                        
+                    else:
+                        
+                        new_pertinent_rows = [ row for row in pertinent_rows if row.smaller_media_id != deletee_media_id_b ]
+                        
+                    
+                    if len( new_pertinent_rows ) == 0:
+                        
+                        del self._media_ids_to_pertinent_rows[ deletee_media_id_a ]
+                        
+                    else:
+                        
+                        self._media_ids_to_pertinent_rows[ deletee_media_id_a ] = new_pertinent_rows
+                        
+                    
                 
                 if deletee_media_id_a in self._media_ids_to_other_media_ids_to_distances:
                     
@@ -94,43 +166,87 @@ class PotentialDuplicateIdPairsAndDistances( object ):
             self._InitialiseMapping()
             
         
-        existing_pairs = [
-            ( smaller_media_id, larger_media_id )
-            for ( smaller_media_id, larger_media_id )
-            in pairs
-            if smaller_media_id in self._media_ids_to_other_media_ids_to_distances and larger_media_id in self._media_ids_to_other_media_ids_to_distances[ smaller_media_id ]
-        ]
-        
+        if len( self._pending_delete_pairs ) > 0:
+            
+            existing_pairs = [
+                ( smaller_media_id, larger_media_id )
+                for ( smaller_media_id, larger_media_id )
+                in pairs
+                if smaller_media_id in self._media_ids_to_pertinent_rows and True in ( row.larger_media_id == larger_media_id for row in self._media_ids_to_pertinent_rows[ smaller_media_id ] ) and ( smaller_media_id, larger_media_id ) not in self._pending_delete_pairs
+            ]
+            
+        else:
+            
+            existing_pairs = [
+                ( smaller_media_id, larger_media_id )
+                for ( smaller_media_id, larger_media_id )
+                in pairs
+                if smaller_media_id in self._media_ids_to_pertinent_rows and True in ( row.larger_media_id == larger_media_id for row in self._media_ids_to_pertinent_rows[ smaller_media_id ] )
+            ]
+            
         return existing_pairs
         
     
-    def _FilterNonExistingRows( self, rows ):
+    def _FilterNonExistingRows( self, rows: list[ PotentialIdPairAndDistance ] ) -> list[ PotentialIdPairAndDistance ]:
         
         if not self._mapping_initialised:
             
             self._InitialiseMapping()
             
         
-        new_rows = [
-            ( smaller_media_id, larger_media_id, distance )
-            for ( smaller_media_id, larger_media_id, distance )
-            in rows
-            if smaller_media_id not in self._media_ids_to_other_media_ids_to_distances or larger_media_id not in self._media_ids_to_other_media_ids_to_distances[ smaller_media_id ]
-        ]
+        if len( self._pending_delete_pairs ) > 0:
+            
+            new_rows = [
+                row
+                for row
+                in rows
+                if row.smaller_media_id not in self._media_ids_to_pertinent_rows or True not in ( row.larger_media_id == pertinent_row.larger_media_id for pertinent_row in self._media_ids_to_pertinent_rows[ row.smaller_media_id ] ) or ( row.smaller_media_id, row.larger_media_id ) in self._pending_delete_pairs
+            ]
+            
+        else:
+            
+            new_rows = [
+                row
+                for row
+                in rows
+                if row.smaller_media_id not in self._media_ids_to_pertinent_rows or True not in ( row.larger_media_id == pertinent_row.larger_media_id for pertinent_row in self._media_ids_to_pertinent_rows[ row.smaller_media_id ] )
+            ]
+            
         
         return new_rows
         
     
-    def _GetPairsFromMediaId( self, media_id ):
+    def _FlushPendingDeletePairs( self ):
+        
+        if len( self._pending_delete_pairs ) == 0:
+            
+            return
+            
+        
+        self._potential_id_pairs_and_distances = [ row for row in self._potential_id_pairs_and_distances if ( row.smaller_media_id, row.larger_media_id ) not in self._pending_delete_pairs ]
+        
+        self._DeleteFromMappingIfInitialised( self._pending_delete_pairs )
+        
+        self._pending_delete_pairs = set()
+        
+    
+    def _GetPairsFromMediaId( self, media_id ) -> list[ tuple[ int, int ] ]:
         
         if not self._mapping_initialised:
             
             self._InitialiseMapping()
             
         
-        if media_id in self._media_ids_to_other_media_ids_to_distances:
+        if media_id in self._media_ids_to_pertinent_rows:
             
-            return [ ( min( media_id, other_media_id ), max( media_id, other_media_id ) ) for other_media_id in self._media_ids_to_other_media_ids_to_distances[ media_id ] ]
+            result = [ ( row.smaller_media_id, row.larger_media_id ) for row in self._media_ids_to_pertinent_rows[ media_id ] ]
+            
+            if len( self._pending_delete_pairs ) > 0:
+                
+                result = [ pair for pair in result if pair not in self._pending_delete_pairs ]
+                
+            
+            return result
             
         else:
             
@@ -141,8 +257,14 @@ class PotentialDuplicateIdPairsAndDistances( object ):
     def _InitialiseMapping( self ):
         
         self._media_ids_to_other_media_ids_to_distances = collections.defaultdict( dict )
+        self._media_ids_to_pertinent_rows = collections.defaultdict( list )
         
-        for ( smaller_media_id, larger_media_id, distance ) in self._potential_id_pairs_and_distances:
+        for row in self._potential_id_pairs_and_distances:
+            
+            self._media_ids_to_pertinent_rows[ row.smaller_media_id ].append( row )
+            self._media_ids_to_pertinent_rows[ row.larger_media_id ].append( row )
+            
+            ( smaller_media_id, larger_media_id, distance ) = row
             
             self._media_ids_to_other_media_ids_to_distances[ smaller_media_id ][ larger_media_id ] = distance
             self._media_ids_to_other_media_ids_to_distances[ larger_media_id ][ smaller_media_id ] = distance
@@ -151,7 +273,7 @@ class PotentialDuplicateIdPairsAndDistances( object ):
         self._mapping_initialised = True
         
     
-    def AddRows( self, rows ):
+    def AddRows( self, rows: list[ PotentialIdPairAndDistance ] ):
         
         if len( rows ) == 0:
             
@@ -167,6 +289,19 @@ class PotentialDuplicateIdPairsAndDistances( object ):
         
         self._potential_id_pairs_and_distances.extend( new_rows )
         
+        if len( self._pending_delete_pairs ) > 0:
+            
+            for row in new_rows:
+                
+                delete_pair = ( row.smaller_media_id, row.larger_media_id )
+                
+                if delete_pair in self._pending_delete_pairs:
+                    
+                    self._pending_delete_pairs.discard( delete_pair )
+                    
+                
+            
+        
         self._AddToMappingIfInitialised( new_rows )
         
     
@@ -174,10 +309,12 @@ class PotentialDuplicateIdPairsAndDistances( object ):
         
         self._potential_id_pairs_and_distances = []
         
-        self._mapping_initialised = False
+        self._ClearMapping()
+        
+        self._pending_delete_pairs = set()
         
     
-    def DeletePairs( self, deletee_pairs ):
+    def DeletePairs( self, deletee_pairs: collections.abc.Collection[ tuple[ int, int ] ] ):
         
         if len( deletee_pairs ) == 0:
             
@@ -186,19 +323,7 @@ class PotentialDuplicateIdPairsAndDistances( object ):
         
         existing_deletee_pairs = self._FilterExistingPairs( deletee_pairs )
         
-        if len( existing_deletee_pairs ) == 0:
-            
-            return
-            
-        
-        if not isinstance( existing_deletee_pairs, set ):
-            
-            existing_deletee_pairs = set( existing_deletee_pairs )
-            
-        
-        self._potential_id_pairs_and_distances = [ ( smaller_media_id, larger_media_id, distance ) for ( smaller_media_id, larger_media_id, distance ) in self._potential_id_pairs_and_distances if ( smaller_media_id, larger_media_id ) not in existing_deletee_pairs ]
-        
-        self._DeleteFromMappingIfInitialised( existing_deletee_pairs )
+        self._pending_delete_pairs.update( existing_deletee_pairs )
         
     
     def DeletePairsByMediaId( self, deletee_media_id: int ):
@@ -210,7 +335,9 @@ class PotentialDuplicateIdPairsAndDistances( object ):
     
     def Duplicate( self ) -> "PotentialDuplicateIdPairsAndDistances":
         
-        return PotentialDuplicateIdPairsAndDistances( self._potential_id_pairs_and_distances )
+        self._FlushPendingDeletePairs()
+        
+        return PotentialDuplicateIdPairsAndDistances( self._potential_id_pairs_and_distances, sort_status = self._sort_status )
         
     
     def FilterWiderPotentialGroup( self, media_ids: collections.abc.Collection[ int ] ):
@@ -233,25 +360,46 @@ class PotentialDuplicateIdPairsAndDistances( object ):
             
             searched.add( search_media_id )
             
-            other_media_ids_to_distances = self._media_ids_to_other_media_ids_to_distances[ search_media_id ]
-            
-            for ( result_media_id, distance ) in other_media_ids_to_distances.items():
+            if search_media_id not in self._media_ids_to_pertinent_rows:
                 
-                if result_media_id in searched:
+                continue
+                
+            
+            pertinent_rows = self._media_ids_to_pertinent_rows[ search_media_id ]
+            
+            if len( self._pending_delete_pairs ) > 0:
+                
+                pertinent_rows = [ row for row in pertinent_rows if ( row.smaller_media_id, row.larger_media_id ) not in self._pending_delete_pairs ]
+                
+            
+            for pertinent_row in pertinent_rows:
+                
+                if search_media_id == pertinent_row.smaller_media_id:
+                    
+                    new_search_media_id = pertinent_row.larger_media_id
+                    
+                else:
+                    
+                    new_search_media_id = pertinent_row.smaller_media_id
+                    
+                
+                if new_search_media_id in searched:
                     
                     continue
                     
                 
-                rows_found.append( ( min( search_media_id, result_media_id ), max( search_media_id, result_media_id ), distance ) )
+                rows_found.append( pertinent_row )
                 
-                still_to_search.append( result_media_id )
+                still_to_search.append( new_search_media_id )
                 
             
         
         return PotentialDuplicateIdPairsAndDistances( rows_found )
         
     
-    def IterateBlocks( self ):
+    def IterateBlocks( self ) -> "collections.abc.Iterator[ PotentialDuplicateIdPairsAndDistances ]":
+        
+        self._FlushPendingDeletePairs()
         
         for block in HydrusLists.SplitListIntoChunks( self._potential_id_pairs_and_distances, POTENTIAL_DUPLICATE_PAIRS_BLOCK_SIZE_GUIDELINE ):
             
@@ -259,39 +407,33 @@ class PotentialDuplicateIdPairsAndDistances( object ):
             
         
     
-    def IteratePairs( self ):
+    def IteratePairs( self ) -> collections.abc.Iterator[ tuple[ int, int ] ]:
         
-        for ( smaller_media_id, larger_media_id, distance ) in self._potential_id_pairs_and_distances:
+        self._FlushPendingDeletePairs()
+        
+        for row in self._potential_id_pairs_and_distances:
             
-            yield ( smaller_media_id, larger_media_id )
+            yield ( row.smaller_media_id, row.larger_media_id )
             
         
     
     def GetPairs( self ) -> list[ tuple[ int, int ] ]:
         
-        return [ ( smaller_media_id, larger_media_id ) for ( smaller_media_id, larger_media_id, distance ) in self._potential_id_pairs_and_distances ]
+        self._FlushPendingDeletePairs()
+        
+        return [ ( row.smaller_media_id, row.larger_media_id ) for row in self._potential_id_pairs_and_distances ]
         
     
-    def GetPairListsBySmallestDistanceFirst( self ) -> list[ list[ tuple[ int, int ] ] ]:
+    def GetRows( self ) -> list[ PotentialIdPairAndDistance ]:
         
-        distance_to_pairs = collections.defaultdict( list )
-        
-        for ( smaller_media_id, larger_media_id, distance ) in self._potential_id_pairs_and_distances:
-            
-            distance_to_pairs[ distance ].append( ( smaller_media_id, larger_media_id ) )
-            
-        
-        distances = sorted( distance_to_pairs.keys() )
-        
-        return [ distance_to_pairs[ distance ] for distance in distances ]
-        
-    
-    def GetRows( self ):
+        self._FlushPendingDeletePairs()
         
         return list( self._potential_id_pairs_and_distances )
         
     
-    def IterateRows( self ):
+    def IterateRows( self ) -> collections.abc.Iterator[ PotentialIdPairAndDistance ]:
+        
+        self._FlushPendingDeletePairs()
         
         return self._potential_id_pairs_and_distances.__iter__()
         
@@ -353,16 +495,25 @@ class PotentialDuplicateIdPairsAndDistances( object ):
             block_size = self._current_search_block_size
             
         
+        self._ClearMapping()
+        
+        self._FlushPendingDeletePairs()
+        
         block_of_id_pairs_and_distances = self._potential_id_pairs_and_distances[ : block_size ]
         
         self._potential_id_pairs_and_distances = self._potential_id_pairs_and_distances[ block_size : ]
-        
-        self._mapping_initialised = False
         
         return PotentialDuplicateIdPairsAndDistances( block_of_id_pairs_and_distances )
         
     
     def RandomiseForFastSearch( self ):
+        
+        if self._sort_status == SORT_STATUS_FAST_SEARCH:
+            
+            return
+            
+        
+        self._FlushPendingDeletePairs()
         
         # this ensures all the ids are lined up
         self._potential_id_pairs_and_distances.sort()
@@ -370,12 +521,23 @@ class PotentialDuplicateIdPairsAndDistances( object ):
         # this ensures we still have a decent random selection within that
         self._potential_id_pairs_and_distances = HydrusLists.RandomiseListByChunks( self._potential_id_pairs_and_distances, POTENTIAL_DUPLICATE_PAIRS_BLOCK_SIZE_GUIDELINE )
         
+        self._sort_status = SORT_STATUS_FAST_SEARCH
+        
     
     def RandomiseForRichEstimate( self ):
+        
+        if self._sort_status == SORT_STATUS_RICH_ESTIMATE:
+            
+            return
+            
+        
+        self._FlushPendingDeletePairs()
         
         # we want hits early and thus are going for a very fine-grained randomisation
         # I'd just do random.shuffle but it is a bit slow at n=1 tbh
         self._potential_id_pairs_and_distances = HydrusLists.RandomiseListByChunks( self._potential_id_pairs_and_distances, 32 )
+        
+        self._sort_status = SORT_STATUS_RICH_ESTIMATE
         
     
 
@@ -596,7 +758,7 @@ class PotentialDuplicatePairsFragmentarySearch( object ):
         return False
         
     
-    def AddHits( self, matching_pairs_and_distances: tuple[ int, int, int ] ):
+    def AddHits( self, matching_pairs_and_distances: list[ PotentialIdPairAndDistance ] ):
         
         with self._lock:
             
@@ -664,7 +826,7 @@ class PotentialDuplicatePairsFragmentarySearch( object ):
             
             group_potential_duplicate_id_pairs_and_distances = self._potential_duplicate_id_pairs_and_distances_search_space.FilterWiderPotentialGroup( media_ids )
             
-            return { media_id for pair in group_potential_duplicate_id_pairs_and_distances.GetRows() for media_id in pair }
+            return { media_id for pair in group_potential_duplicate_id_pairs_and_distances.GetPairs() for media_id in pair }
             
         
     
@@ -778,7 +940,7 @@ class PotentialDuplicatePairsFragmentarySearch( object ):
             
         
     
-    def NotifyPotentialDuplicatePairsUpdate( self, update_type, *args ):
+    def NotifyPotentialDuplicatePairsUpdate( self, update_type: int, *args ):
         
         with self._lock:
             

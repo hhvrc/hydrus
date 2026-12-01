@@ -899,7 +899,7 @@ class ClientFilesManager( object ):
         
         for ( i, subfolder ) in enumerate( all_subfolders ):
             
-            CG.client_controller.frame_splash_status.SetSubtext( f'client files - checking {HydrusNumbers.ValueRangeToPrettyString(i,num_subfolders)}' )
+            CG.client_controller.frame_splash_status.SetSubtext( f'client files - initialising {HydrusNumbers.ValueRangeToPrettyString(i,num_subfolders)}' )
             
             if not subfolder.PathExists( lazy_check_ok = True ):
                 
@@ -1221,7 +1221,7 @@ class ClientFilesManager( object ):
             
             job_status.SetStatusText( final_text )
             
-            HydrusData.Print( job_status.ToString() )
+            HydrusData.Print( f'Finished checking for orphan files--{final_text}' )
             
             job_status.Finish()
             

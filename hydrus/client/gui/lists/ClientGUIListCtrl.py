@@ -41,15 +41,17 @@ def SafeNoneStr( value ):
     return '' if value is None else value
     
 
+T = typing.TypeVar( 'T' )
+
 # note that this AbstractItemModel can support nested folder stuff, with some work. we'd prob want to move to a data storage system that actuall was a tree, rather than this indices-to-data stuff
-class HydrusListItemModel( QC.QAbstractItemModel ):
+class HydrusListItemModel( QC.QAbstractItemModel, typing.Generic[ T ] ):
     
     def __init__(
         self,
         parent: QW.QWidget,
         column_list_type: int,
-        data_to_display_tuple_func: collections.abc.Callable[ [ object ], tuple[ int ] ],
-        data_to_sort_tuple_func: collections.abc.Callable[ [ object ], tuple[ object ] ],
+        data_to_display_tuple_func: collections.abc.Callable[ [ T ], tuple ],
+        data_to_sort_tuple_func: collections.abc.Callable[ [ T ], tuple ],
         column_types_to_name_overrides = None
     ):
         
@@ -67,13 +69,13 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         
         self._column_types_to_name_overrides = column_types_to_name_overrides
         
-        self._data_to_display_tuple_func = data_to_display_tuple_func
-        self._data_to_sort_tuple_func = data_to_sort_tuple_func
+        self._data_to_display_tuple_func: collections.abc.Callable[ [ T ], tuple ] = data_to_display_tuple_func
+        self._data_to_sort_tuple_func: collections.abc.Callable[ [ T ], tuple ] = data_to_sort_tuple_func
         
-        self._indices_to_data = {}
-        self._data_to_indices = {}
-        self._data_to_display_tuples = {}
-        self._data_to_sort_tuples = {}
+        self._indices_to_data: dict[ int, T ] = {}
+        self._data_to_indices: dict[ T, int ] = {}
+        self._data_to_display_tuples: dict[ T, tuple ] = {}
+        self._data_to_sort_tuples: dict[ T, tuple ] = {}
         
         self._sort_column_type = 0
         
@@ -100,7 +102,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
             
         
     
-    def AddDatas( self, datas ):
+    def AddDatas( self, datas: collections.abc.Collection[ T ] ):
         
         insert_index = len( self._indices_to_data )
         
@@ -163,7 +165,6 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
                 return text
                 
             
-            
         elif role == QC.Qt.ItemDataRole.UserRole:
             
             return self._indices_to_data[ index.row() ] # same data no matter the column in this system!
@@ -172,7 +173,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         return None
         
     
-    def DeleteDatas( self, deletee_datas ):
+    def DeleteDatas( self, deletee_datas: collections.abc.Collection[ T ] ):
         
         deletee_indices = [ self._data_to_indices[ data ] for data in deletee_datas ]
         
@@ -229,7 +230,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         return self._column_list_type
         
     
-    def GetData( self, indices: collections.abc.Collection[ int ] | None = None ):
+    def GetData( self, indices: collections.abc.Collection[ int ] | None = None ) -> list[ T ]:
         
         if indices is None:
             
@@ -241,7 +242,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
             
         
     
-    def GetEarliestData( self, datas ):
+    def GetEarliestData( self, datas ) -> T | None:
         
         if len( datas ) == 0:
             
@@ -257,7 +258,8 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         
         return matching_tuples[0][1]
         
-    def GetModelIndexFromData( self, data: object ):
+    
+    def GetModelIndexFromData( self, data: T ) -> QC.QModelIndex:
         
         if data in self._data_to_indices:
             
@@ -271,7 +273,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
             
         
     
-    def HasData( self, data: object ):
+    def HasData( self, data: T ) -> bool:
         
         return data in self._data_to_indices
         
@@ -334,7 +336,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         return len( self._indices_to_data )
         
     
-    def SetData( self, datas ):
+    def SetData( self, datas: collections.abc.Collection[ T ] ):
         
         existing_datas = set( self._data_to_indices.keys() )
         
@@ -416,7 +418,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         self.layoutChanged.emit()
         
     
-    def ReplaceDatas( self, replacement_tuples ):
+    def ReplaceDatas( self, replacement_tuples: list[ tuple[ T, T ] ] ) -> None:
         
         for ( old_data, new_data ) in replacement_tuples:
             
@@ -434,7 +436,7 @@ class HydrusListItemModel( QC.QAbstractItemModel ):
         self.UpdateDatas( new_datas )
         
     
-    def UpdateDatas( self, datas, check_for_changed_sort_data = False ):
+    def UpdateDatas( self, datas: collections.abc.Collection[ T ], check_for_changed_sort_data = False ):
         
         sort_data_has_changed = False
         
@@ -523,11 +525,13 @@ def EMPTY_ROWS_MENU_CALLABLE() -> QW.QMenu:
     raise HydrusExceptions.DataMissing( 'This should never be called!' )
     
 
-class BetterListCtrlTreeView( QW.QTreeView ):
+MT = typing.TypeVar( 'MT' )
+
+class BetterListCtrlTreeView( QW.QTreeView, typing.Generic[ MT ] ):
     
     columnListContentsChanged = QC.Signal()
     
-    def __init__( self, parent, min_height_num_chars: int, model: HydrusListItemModel, use_simple_delete = False, delete_key_callback = None, can_delete_callback = None, activation_callback = None, column_types_to_name_overrides = None, max_height_num_chars = None ):
+    def __init__( self, parent, min_height_num_chars: int, model: HydrusListItemModel[ MT ], use_simple_delete = False, delete_key_callback = None, can_delete_callback = None, activation_callback = None, column_types_to_name_overrides = None, max_height_num_chars = None ):
         
         super().__init__( parent )
         
@@ -856,12 +860,12 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         CGC.core().PopupMenu( self, menu )
         
     
-    def AddData( self, data: object, select_sort_and_scroll = False ):
+    def AddData( self, data: MT, select_sort_and_scroll = False ):
         
         self.AddDatas( ( data, ), select_sort_and_scroll = select_sort_and_scroll )
         
     
-    def AddDatas( self, datas: collections.abc.Iterable[ object ], select_sort_and_scroll = False ):
+    def AddDatas( self, datas: collections.abc.Iterable[ MT ], select_sort_and_scroll = False ):
         
         datas = list( datas )
         
@@ -898,7 +902,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         self.customContextMenuRequested.connect( self.EventShowMenu )
         
     
-    def DeleteDatas( self, deletee_datas: collections.abc.Iterable[ object ] ):
+    def DeleteDatas( self, deletee_datas: collections.abc.Iterable[ MT ] ):
         
         deletee_datas = [ QP.ListsToTuples( data ) for data in deletee_datas ]
         
@@ -977,7 +981,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         return self.model().rowCount()
         
     
-    def GetData( self, only_selected = False ) -> list:
+    def GetData( self, only_selected = False ) -> list[ MT ]:
         
         if only_selected:
             
@@ -991,7 +995,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
             
         
     
-    def GetTopSelectedData( self ) -> typing.Any | None:
+    def GetTopSelectedData( self ) -> MT | None:
         
         indices_iter = self._GetSelectedIndicesIterator()
         
@@ -1014,19 +1018,19 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         return None
         
     
-    def HasData( self, data: object ):
+    def HasData( self, data: MT ):
         
         data = QP.ListsToTuples( data )
         
         return self.model().HasData( data )
         
     
-    def HasDoneDeletes( self ):
+    def HasDoneDeletes( self ) -> bool:
         
         return self._has_done_deletes
         
     
-    def HasOneSelected( self ):
+    def HasOneSelected( self ) -> bool:
         
         rows_seen = set()
         
@@ -1045,7 +1049,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         return len( rows_seen ) == 1
         
     
-    def HasSelected( self ):
+    def HasSelected( self ) -> bool:
         
         return self.selectionModel().hasSelection()
         
@@ -1084,9 +1088,9 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         return min_size_hint
         
     
-    def model( self ) -> HydrusListItemModel:
+    def model( self ) -> HydrusListItemModel[ MT ]:
         
-        return typing.cast( HydrusListItemModel, super().model() )
+        return typing.cast( HydrusListItemModel[ MT ], super().model() )
         
     
     def mouseDoubleClickEvent( self, event: QG.QMouseEvent ):
@@ -1190,12 +1194,12 @@ class BetterListCtrlTreeView( QW.QTreeView ):
             
         
     
-    def ReplaceData( self, old_data: object, new_data: object, sort_and_scroll = False ):
+    def ReplaceData( self, old_data: MT, new_data: MT, sort_and_scroll = False ):
         
         self.ReplaceDatas( [ ( old_data, new_data ) ], sort_and_scroll = sort_and_scroll )
         
     
-    def ReplaceDatas( self, replacement_tuples, sort_and_scroll = False ):
+    def ReplaceDatas( self, replacement_tuples: list[ tuple[ MT, MT ] ], sort_and_scroll = False ):
         
         if len( replacement_tuples ) == 0:
             
@@ -1292,7 +1296,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         return size_hint
         
     
-    def ScrollToData( self, data: object, do_focus = True ):
+    def ScrollToData( self, data: MT, do_focus = True ):
         
         data = QP.ListsToTuples( data )
         
@@ -1309,7 +1313,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
             
         
     
-    def SelectDatas( self, datas: collections.abc.Iterable[ object ], deselect_others = False ):
+    def SelectDatas( self, datas: collections.abc.Iterable[ MT ], deselect_others = False ):
         
         selectee_datas = { QP.ListsToTuples( data ) for data in datas }
         
@@ -1365,7 +1369,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         self._copy_rows_callable = copy_rows_callable
         
     
-    def SetData( self, datas: collections.abc.Iterable[ object ] ):
+    def SetData( self, datas: collections.abc.Iterable[ MT ] ):
         
         datas = [ QP.ListsToTuples( data ) for data in datas ]
         
@@ -1378,7 +1382,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
         self.updateGeometry()
         
     
-    def SetNonDupeName( self, obj: object, do_casefold = False ):
+    def SetNonDupeName( self, obj: MT, do_casefold = False ):
         
         current_names = { o.GetName() for o in self.GetData() if o is not obj }
 
@@ -1429,7 +1433,7 @@ class BetterListCtrlTreeView( QW.QTreeView ):
             
         
     
-    def UpdateDatas( self, datas: collections.abc.Iterable[ object ] | None = None, check_for_changed_sort_data = False ):
+    def UpdateDatas( self, datas: collections.abc.Iterable[ MT ] | None = None, check_for_changed_sort_data = False ):
         
         if datas is not None:
             

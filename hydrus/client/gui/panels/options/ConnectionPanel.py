@@ -69,6 +69,9 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         self._max_network_jobs = ClientGUICommon.BetterSpinBox( general, min = 1, max = max_network_jobs_max )
         self._max_network_jobs_per_domain = ClientGUICommon.BetterSpinBox( general, min = 1, max = max_network_jobs_per_domain_max )
         
+        self._session_cookie_last_touched_timeout_seconds = ClientGUITime.TimeDeltaWidget( general, min = 15 * 60, days = True, hours = True, minutes = True )
+        self._session_cookie_last_touched_timeout_seconds.setToolTip( ClientGUIFunctions.WrapToolTip( 'If a particular domain has not been used or its cookies modified in this long, any "session" cookies, which means those without a fixed expiry, will be deleted. Hydrus remembers session cookies and the last touch time through a program restart.' ) )
+        
         self._set_requests_ca_bundle_env = QW.QCheckBox( general )
         self._set_requests_ca_bundle_env.setToolTip( ClientGUIFunctions.WrapToolTip( 'Just testing something here; ignore unless hydev asks you to use it please. Requires restart. Note: this breaks the self-signed certificates of hydrus services.' ) )
         
@@ -79,6 +82,12 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         self._curl_cffi_definition.setToolTip( ClientGUIFunctions.WrapToolTip( 'This will engage the curl_cffi test globally. Make sure you have the module installed and that the text here is a valid browser definition for curl_cffi.' ) )
         
         self._fetch_curl_cffi_names_button = ClientGUICommon.BetterButton( general, 'fetch browser names', self._FetchCURLCFFIBrowserNames )
+        
+        self._curl_cffi_strip_hydrus_user_agent = QW.QCheckBox( general )
+        self._curl_cffi_strip_hydrus_user_agent.setToolTip( ClientGUIFunctions.WrapToolTip( 'curl_cffi wants to set its own User-Agent, so we generally strip whatever hydrus wants to set. If you need to set a specific User-Agent anyway, disable the removal here.' ) )
+        
+        self._curl_cffi_strip_hydrus_user_agent_only_if_global = QW.QCheckBox( general )
+        self._curl_cffi_strip_hydrus_user_agent_only_if_global.setToolTip( ClientGUIFunctions.WrapToolTip( 'If you only want curl_cffi to have its own User-Agent when you otherwise have nothing special set, allow that here.' ) )
         
         #
         
@@ -104,6 +113,9 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         
         self._curl_cffi_definition.SetValue( self._new_options.GetNoneableString( 'curl_cffi_definition' ) )
         
+        self._curl_cffi_strip_hydrus_user_agent.setChecked( self._new_options.GetBoolean( 'curl_cffi_strip_hydrus_user_agent' ) )
+        self._curl_cffi_strip_hydrus_user_agent_only_if_global.setChecked( self._new_options.GetBoolean( 'curl_cffi_strip_hydrus_user_agent_only_if_global' ) )
+        
         self._http_proxy.SetValue( self._new_options.GetNoneableString( 'http_proxy' ) )
         self._https_proxy.SetValue( self._new_options.GetNoneableString( 'https_proxy' ) )
         self._no_proxy.SetValue( self._new_options.GetNoneableString( 'no_proxy' ) )
@@ -121,6 +133,7 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         
         self._max_network_jobs.setValue( self._new_options.GetInteger( 'max_network_jobs' ) )
         self._max_network_jobs_per_domain.setValue( self._new_options.GetInteger( 'max_network_jobs_per_domain' ) )
+        self._session_cookie_last_touched_timeout_seconds.SetValue( self._new_options.GetInteger( 'session_cookie_last_touched_timeout_seconds' ) )
         
         #
         
@@ -146,10 +159,13 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         rows.append( ( 'Halt new jobs as long as this many network infrastructure errors on their domain (0 for never wait): ', self._domain_network_infrastructure_error_velocity ) )
         rows.append( ( 'max number of simultaneous active network jobs: ', self._max_network_jobs ) )
         rows.append( ( 'max number of simultaneous active network jobs per domain: ', self._max_network_jobs_per_domain ) )
+        rows.append( ( 'clear "session" cookies after this much domain inactivity: ', self._session_cookie_last_touched_timeout_seconds ) )
         rows.append( ( 'DEBUG: set the REQUESTS_CA_BUNDLE env to certifi cacert.pem on program start:', self._set_requests_ca_bundle_env ) )
         rows.append( ( 'DEBUG: do not verify regular https traffic:', self._do_not_verify_regular_https ) )
         rows.append( ( 'TEST: run the curl_cffi test with this browser definition:', self._curl_cffi_definition ) )
         rows.append( ( '', self._fetch_curl_cffi_names_button ) )
+        rows.append( ( 'TEST: Strip hydrus User-Agent for curl_cffi jobs:', self._curl_cffi_strip_hydrus_user_agent ) )
+        rows.append( ( '-- But only if the User-Agent is the Global hydrus network setting:', self._curl_cffi_strip_hydrus_user_agent_only_if_global ) )
         
         gridbox = ClientGUICommon.WrapInGrid( general, rows )
         
@@ -200,6 +216,10 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         
         self.setLayout( vbox )
         
+        self._UpdateCURLCFFICheckbox()
+        
+        self._curl_cffi_strip_hydrus_user_agent.clicked.connect( self._UpdateCURLCFFICheckbox )
+        
     
     def _FetchCURLCFFIBrowserNames( self ):
         
@@ -249,12 +269,20 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         self._curl_cffi_definition.SetValue( browser_name )
         
     
+    def _UpdateCURLCFFICheckbox( self ):
+        
+        self._curl_cffi_strip_hydrus_user_agent_only_if_global.setEnabled( self._curl_cffi_strip_hydrus_user_agent.isChecked() )
+        
+    
     def UpdateOptions( self ):
         
         self._new_options.SetBoolean( 'set_requests_ca_bundle_env', self._set_requests_ca_bundle_env.isChecked() )
         self._new_options.SetBoolean( 'verify_regular_https', not self._do_not_verify_regular_https.isChecked() )
         
         self._new_options.SetNoneableString( 'curl_cffi_definition', self._curl_cffi_definition.GetValue() )
+        
+        self._new_options.SetBoolean( 'curl_cffi_strip_hydrus_user_agent', self._curl_cffi_strip_hydrus_user_agent.isChecked() )
+        self._new_options.SetBoolean( 'curl_cffi_strip_hydrus_user_agent_only_if_global', self._curl_cffi_strip_hydrus_user_agent_only_if_global.isChecked() )
         
         self._new_options.SetNoneableString( 'http_proxy', self._http_proxy.GetValue() )
         self._new_options.SetNoneableString( 'https_proxy', self._https_proxy.GetValue() )
@@ -273,5 +301,6 @@ class ConnectionPanel( ClientGUIOptionsPanelBase.OptionsPagePanel ):
         
         self._new_options.SetInteger( 'max_network_jobs', self._max_network_jobs.value() )
         self._new_options.SetInteger( 'max_network_jobs_per_domain', self._max_network_jobs_per_domain.value() )
+        self._new_options.SetInteger( 'session_cookie_last_touched_timeout_seconds', self._session_cookie_last_touched_timeout_seconds.GetValue() )
         
     

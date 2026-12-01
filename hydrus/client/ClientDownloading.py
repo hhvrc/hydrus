@@ -2,6 +2,7 @@ import random
 
 from hydrus.core import HydrusConstants as HC
 from hydrus.core import HydrusData
+from hydrus.core import HydrusExceptions
 from hydrus.core import HydrusNumbers
 from hydrus.core import HydrusSerialisable
 from hydrus.core import HydrusTemp
@@ -96,7 +97,15 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
         
         self._pending_hashes = set()
         
+        self._job_status: ClientThreading.JobStatus | None = None
+        self._job_status_pub_job = None
+        
         super().__init__( controller, 5 )
+        
+    
+    def _GetDesiredWorkPeriod( self ) -> float:
+        
+        return 10.0
         
     
     def DownloadFiles( self, hashes ):
@@ -114,23 +123,31 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
         return 'quick downloader'
         
     
-    def _DoSingleLoop( self ):
+    def _DoSingleLoop( self, desired_work_period: float ) -> bool:
+        
+        still_work_to_do = False
         
         with self._lock:
-            
-            self._CheckShutdown()
             
             if len( self._pending_hashes ) > 0:
                 
                 if self._total_hashes_in_this_run == 0:
                     
-                    job_status = ClientThreading.JobStatus( cancellable = True )
-                    
-                    job_status.SetStatusTitle( 'downloading' )
-                    
-                    job_status.SetStatusText( 'initialising downloader' )
-                    
-                    job_status_pub_job = self._controller.CallLater( 2.0, self._controller.pub, 'message', job_status )
+                    if self._job_status is None:
+                        
+                        self._job_status = ClientThreading.JobStatus( cancellable = True )
+                        
+                        self._job_status.SetStatusTitle( 'downloading' )
+                        
+                        self._job_status.SetStatusText( 'initialising downloader' )
+                        
+                        if self._job_status_pub_job is not None:
+                            
+                            self._job_status_pub_job.Cancel()
+                            
+                        
+                        self._job_status_pub_job = self._controller.CallLater( 2.0, self._controller.pub, 'message', self._job_status )
+                        
                     
                 
                 num_before = len( self._hashes_still_to_download_in_this_run )
@@ -150,19 +167,14 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
             self._total_hashes_in_this_run = 0
             self._total_successful_hashes_in_this_run = 0
             
-            self._wake_from_idle_sleep_event.wait( 5 )
-            
-            self._wake_from_work_sleep_event.clear()
-            self._wake_from_idle_sleep_event.clear()
-            
-            return
+            return still_work_to_do
             
         
-        if job_status.IsCancelled():
+        if self._job_status is not None and self._job_status.IsCancelled():
             
             self._hashes_still_to_download_in_this_run = set()
             
-            return
+            return still_work_to_do
             
         
         hash = random.sample( list( self._hashes_still_to_download_in_this_run ), 1 )[0]
@@ -171,8 +183,11 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
         
         total_done = self._total_hashes_in_this_run - len( self._hashes_still_to_download_in_this_run )
         
-        job_status.SetStatusText( 'downloading files: {}'.format( HydrusNumbers.ValueRangeToPrettyString( total_done, self._total_hashes_in_this_run ) ) )
-        job_status.SetGauge( total_done, self._total_hashes_in_this_run )
+        if self._job_status is not None:
+            
+            self._job_status.SetStatusText( 'downloading files: {}'.format( HydrusNumbers.ValueRangeToPrettyString( total_done, self._total_hashes_in_this_run ) ) )
+            self._job_status.SetGauge( total_done, self._total_hashes_in_this_run )
+            
         
         try:
             
@@ -189,7 +204,9 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
                 
                 self._total_successful_hashes_in_this_run += 1
                 
-                return
+                still_work_to_do = True
+                
+                return still_work_to_do
                 
             
             for service_key in service_keys:
@@ -198,7 +215,7 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
                     
                     service = self._controller.services_manager.GetService( service_key )
                     
-                except Exception as e:
+                except HydrusExceptions.DataMissing:
                     
                     continue
                     
@@ -279,18 +296,32 @@ class QuickDownloadManager( ClientDaemons.ManagerWithMainLoop ):
             
             if len( self._hashes_still_to_download_in_this_run ) == 0:
                 
-                job_status.DeleteStatusText()
-                job_status.DeleteGauge()
-                
-                if self._total_successful_hashes_in_this_run > 0:
+                if self._job_status is not None:
                     
-                    job_status.SetStatusText( HydrusNumbers.ToHumanInt( self._total_successful_hashes_in_this_run ) + ' files downloaded' )
+                    self._job_status.DeleteStatusText()
+                    self._job_status.DeleteGauge()
                     
-                
-                job_status_pub_job.Cancel()
-                
-                job_status.FinishAndDismiss( 1 )
+                    if self._total_successful_hashes_in_this_run > 0:
+                        
+                        self._job_status.SetStatusText( HydrusNumbers.ToHumanInt( self._total_successful_hashes_in_this_run ) + ' files downloaded' )
+                        
+                    
+                    if self._job_status_pub_job is not None:
+                        
+                        self._job_status_pub_job.Cancel()
+                        
+                        self._job_status_pub_job = None
+                        
+                    
+                    self._job_status.FinishAndDismiss( 1 )
+                    
+                    self._job_status = None
+                    
                 
             
+        
+        still_work_to_do = True
+        
+        return still_work_to_do
         
     

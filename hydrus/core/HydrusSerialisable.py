@@ -168,7 +168,7 @@ SERIALISABLE_TYPE_DUPLICATES_AUTO_RESOLUTION_PAIR_COMPARATOR_ONE_FILE_HARDCODED 
 SERIALISABLE_TYPE_NOTE_IMPORT_OPTIONS = 153
 SERIALISABLE_TYPE_NETWORK_CONTEXT_RECORD = 154
 SERIALISABLE_TYPE_EXECUTABLE_MANAGER = 155
-SERIALISABLE_TYPE_EXECUTABLE_CALLABLE = 156
+SERIALISABLE_TYPE_EXECUTABLE_CALLABLE_SOCKET = 156
 SERIALISABLE_TYPE_EXECUTABLE_CALL_LOCAL_PROCESS_CALL = 157
 SERIALISABLE_TYPE_ID_AND_NAME = 158
 SERIALISABLE_TYPE_EXECUTABLE_CALL_LOCAL_PROCESS_INPUT_TEMPLATE_PARAM_PROCESSING_RULE = 159
@@ -182,12 +182,12 @@ SERIALISABLE_TYPES_TO_OBJECT_TYPES = {}
 class DeserialisationContext( object ):
     
     def __init__( self, trusted: bool, serialisable_type_whitelist: set[ int ], log_trusted_whitelist_violations: bool = True ):
-        '''
+        """
         How are we going to deserialise this guy? Are we loading from the trusted db storage, or from a recent download? What are we expecting to see?
         :param trusted: whether the ingress is trusted or not; controls how strictly whitelist applies
         :param serialisable_type_whitelist: will raise an exception/print to log if any objects do not match this
         :param log_trusted_whitelist_violations: set to false on your unit test when you notice logspam on dict duplicate twenty minutes before release time on Wednesday
-        '''
+        """
         
         self.trusted = trusted
         self.serialisable_type_whitelist = serialisable_type_whitelist
@@ -576,11 +576,6 @@ class SerialisableDictionary( SerialisableBase, dict[ K, V ] ):
     SERIALISABLE_NAME = 'Serialisable Dictionary'
     SERIALISABLE_VERSION = 2 # this is used in the network, do not update it casually!
     
-    def __init__( self, *args, **kwargs ):
-        
-        super().__init__( *args, **kwargs )
-        
-    
     def _GetSerialisableInfo( self ):
         
         meta_keys_and_meta_values = []
@@ -750,11 +745,6 @@ class SerialisableBytesDictionary( SerialisableBase, dict[ int | bytes, V_bytes 
     SERIALISABLE_NAME = 'Serialisable Dictionary With Bytestring Key/Value Support'
     SERIALISABLE_VERSION = 1
     
-    def __init__( self, *args, **kwargs ):
-        
-        super().__init__( *args, **kwargs )
-        
-    
     def _GetSerialisableInfo( self ):
         
         pairs = []
@@ -866,11 +856,6 @@ class SerialisableList( SerialisableBase, list[ T ] ):
     SERIALISABLE_TYPE = SERIALISABLE_TYPE_LIST
     SERIALISABLE_NAME = 'Serialisable List'
     SERIALISABLE_VERSION = 3
-    
-    def __init__( self, *args, **kwargs ):
-        
-        super().__init__( *args, **kwargs )
-        
     
     def _GetSerialisableInfo( self ):
         

@@ -7,6 +7,7 @@ from hydrus.core import HydrusSerialisable
 from hydrus.client import ClientGlobals as CG
 from hydrus.client.executables import ClientExecutableManager
 from hydrus.client.executables import ClientExecutablePipelines
+from hydrus.client.files import ClientFilesMaintenance
 from hydrus.client.media import ClientMediaResult
 
 def SendSingleFile( executable_manager: ClientExecutableManager.ExecutableManager, id_and_name: HydrusSerialisable.IdAndName, media_result: ClientMediaResult.MediaResult ):
@@ -20,32 +21,115 @@ def SendSingleFile( executable_manager: ClientExecutableManager.ExecutableManage
     
     try:
         
-        call = executable_manager.GetCallable( id_and_name )
+        callable_socket = executable_manager.GetCallableSocket( id_and_name )
         
     except HydrusExceptions.DataMissing:
         
         raise HydrusExceptions.ExecutableException( f'When trying to open file "{hash.hex()}" externally, the executable we wanted to call ({id_and_name}) did not exist!' )
         
     
-    if call.GetPipelineType() != ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_FILE:
+    if callable_socket.GetPipelineType() != ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_FILE:
         
-        raise HydrusExceptions.ExecutableException( f'When trying to open file "{hash.hex()}" externally, the executable we wanted to call ({id_and_name}) was the wrong type ({ClientExecutablePipelines.executable_pipeline_types_to_strs[call.GetPipelineType()]})!' )
+        raise HydrusExceptions.ExecutableException( f'When trying to open file "{hash.hex()}" externally, the executable we wanted to call ({id_and_name}) was the wrong type ({ClientExecutablePipelines.executable_pipeline_types_to_strs[callable_socket.GetPipelineType()]})!' )
         
     
-    mime = media_result.GetMime()
+    required_input_parameters = callable_socket.GetCall().GetInputParametersUsed()
     
-    file_path = CG.client_controller.client_files_manager.GetFilePath( hash, mime )
+    file_path_or_none: str | None = None
     
-    file_uri = Path( file_path ).as_uri()
+    input_params: dict[ int, str | list[ str ] ] = dict()
     
-    input_params = {
-        ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATH : file_path,
-        ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URI : file_uri,
-        ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH : hash.hex(),
-        ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_ID : media_result.GetHashId(),
-    }
+    for required_input_parameter in required_input_parameters:
+        
+        if required_input_parameter in ( ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATH, ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URI ):
+            
+            if file_path_or_none is None:
+                
+                mime = media_result.GetMime()
+                
+                try:
+                    
+                    file_path = CG.client_controller.client_files_manager.GetFilePath( hash, mime )
+                    
+                except HydrusExceptions.FileMissingException as e:
+                    
+                    raise HydrusExceptions.CannotProvideExecutableCallParametersNonRecoverable( f'This call needs a file path, but the file {hash.hex()} appears to be missing!' ) from e
+                    
+                
+            else:
+                
+                file_path = file_path_or_none
+                
+            
+            if required_input_parameter == ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATH:
+                
+                value = file_path
+                
+            elif required_input_parameter == ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URI:
+                
+                file_url = Path( file_path ).as_uri()
+                
+                value = file_url
+                
+            else:
+                
+                raise NotImplementedError( 'Unknown input parameter, something needs to get updated!' )
+                
+            
+        elif required_input_parameter == ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_SHA256:
+            
+            value = hash.hex()
+            
+        elif required_input_parameter in (
+            ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_MD5,
+            ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_SHA1,
+            ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_SHA512,
+        ):
+            
+            desired_hash_type = {
+                ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_MD5 : 'md5',
+                ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_SHA1 : 'sha1',
+                ClientExecutablePipelines.PARAMETER_TYPE_FILE_HASH_SHA512 : 'sha256',
+            }.get( required_input_parameter )
+            
+            source_to_desired = CG.client_controller.Read( 'file_hashes', ( hash, ), 'sha256', desired_hash_type )
+            
+            if hash not in source_to_desired:
+                
+                message = f'This call needs a {desired_hash_type} hash, but the file {hash.hex()} does not seem to have that hash!'
+                message += '\n\n'
+                
+                if media_result.GetLocationsManager().IsLocal():
+                    
+                    CG.client_controller.Write( 'file_maintenance_add_jobs_hashes', { hash }, ClientFilesMaintenance.REGENERATE_FILE_DATA_JOB_OTHER_HASHES )
+                    
+                    message += 'Since the file is local, it is supposed to have this hash available. I have scheduled your database to regen this hash to fill in the gap. With luck, you can try this job again soon and it will work.'
+                    
+                    raise HydrusExceptions.CannotProvideExecutableCallParametersRecoverable( message )
+                    
+                else:
+                    
+                    message += 'Unfortunately, because this file is not local, we cannot generate this hash. You would have to import this file to make this job work.'
+                    
+                    raise HydrusExceptions.CannotProvideExecutableCallParametersNonRecoverable( message )
+                    
+                
+            
+            value = source_to_desired[ hash ].hex()
+            
+        elif required_input_parameter == ClientExecutablePipelines.PARAMETER_TYPE_FILE_FILE_ID:
+            
+            value = str( media_result.GetHashId() )
+            
+        else:
+            
+            raise NotImplementedError( 'Unknown input parameter, something needs to get updated!' )
+            
+        
+        input_params[ required_input_parameter ] = value
+        
     
-    call.Call( input_params )
+    callable_socket.Call( input_params )
     
     return True
     
@@ -56,17 +140,19 @@ def SendMultipleFiles( executable_manager: ClientExecutableManager.ExecutableMan
     
     try:
         
-        call = executable_manager.GetCallable( id_and_name )
+        callable_socket = executable_manager.GetCallableSocket( id_and_name )
         
     except HydrusExceptions.DataMissing:
         
         raise HydrusExceptions.ExecutableException( f'When trying to open {files_desc} externally, the executable we wanted to call ({id_and_name}) did not exist!' )
         
     
-    if call.GetPipelineType() != ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_FILE:
+    if callable_socket.GetPipelineType() != ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_FILE:
         
-        raise HydrusExceptions.ExecutableException( f'When trying to open {files_desc} externally, the executable we wanted to call ({id_and_name}) was the wrong type ({ClientExecutablePipelines.executable_pipeline_types_to_strs[call.GetPipelineType()]})!' )
+        raise HydrusExceptions.ExecutableException( f'When trying to open {files_desc} externally, the executable we wanted to call ({id_and_name}) was the wrong type ({ClientExecutablePipelines.executable_pipeline_types_to_strs[callable_socket.GetPipelineType()]})!' )
         
+    
+    required_input_parameters = callable_socket.GetCall().GetInputParametersUsed()
     
     file_paths = []
     file_uris = []
@@ -76,41 +162,63 @@ def SendMultipleFiles( executable_manager: ClientExecutableManager.ExecutableMan
         hash = media_result.GetHash()
         mime = media_result.GetMime()
         
-        file_path = CG.client_controller.client_files_manager.GetFilePath( hash, mime )
-        
-        file_uri = Path( file_path ).as_uri()
-        
-        file_paths.append( file_path )
-        file_uris.append( file_uri )
+        if ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATHS in required_input_parameters or ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URIS in required_input_parameters:
+            
+            try:
+                
+                file_path = CG.client_controller.client_files_manager.GetFilePath( hash, mime )
+                
+            except HydrusExceptions.FileMissingException as e:
+                
+                raise HydrusExceptions.CannotProvideExecutableCallParametersNonRecoverable( f'This call needs a file path, but the file {hash.hex()} appears to be missing!' ) from e
+                
+            
+            file_uri = Path( file_path ).as_uri()
+            
+            file_paths.append( file_path )
+            file_uris.append( file_uri )
+            
         
     
-    input_params = {
-        ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATHS : file_paths,
-        ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URIS : file_uris,
-    }
+    input_params: dict[ int, str | list[ str ] ] = dict()
     
-    call.Call( input_params )
+    if ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATHS in required_input_parameters:
+        
+        input_params[ ClientExecutablePipelines.PARAMETER_TYPE_FILE_PATHS ] = file_paths
+        
+    
+    if ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URIS in required_input_parameters:
+        
+        input_params[ ClientExecutablePipelines.PARAMETER_TYPE_FILE_LOCAL_PATH_URIS ] = file_uris
+        
+    
+    callable_socket.Call( input_params )
     
 
 def SendSingleURL( executable_manager: ClientExecutableManager.ExecutableManager, id_and_name: HydrusSerialisable.IdAndName, url: str ):
     
     try:
         
-        call = executable_manager.GetCallable( id_and_name )
+        callable_socket = executable_manager.GetCallableSocket( id_and_name )
         
     except HydrusExceptions.DataMissing:
         
         raise HydrusExceptions.ExecutableException( f'When trying to open URL "{url}" externally, the executable we wanted to call ({id_and_name}) did not exist!' )
         
     
-    if call.GetPipelineType() != ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_URL:
+    if callable_socket.GetPipelineType() != ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_URL:
         
-        raise HydrusExceptions.ExecutableException( f'When trying to open URL "{url}" externally, the executable we wanted to call ({id_and_name}) was the wrong type ({ClientExecutablePipelines.executable_pipeline_types_to_strs[call.GetPipelineType()]})!' )
+        raise HydrusExceptions.ExecutableException( f'When trying to open URL "{url}" externally, the executable we wanted to call ({id_and_name}) was the wrong type ({ClientExecutablePipelines.executable_pipeline_types_to_strs[callable_socket.GetPipelineType()]})!' )
         
     
-    input_params = {
-        ClientExecutablePipelines.PARAMETER_TYPE_URL : url,
-    }
+    required_input_parameters = callable_socket.GetCall().GetInputParametersUsed()
     
-    call.Call( input_params )
+    input_params: dict[ int, str | list[ str ] ] = dict()
+    
+    if ClientExecutablePipelines.PARAMETER_TYPE_URL in required_input_parameters:
+        
+        input_params[ ClientExecutablePipelines.PARAMETER_TYPE_URL ] = url
+        
+    
+    callable_socket.Call( input_params )
     

@@ -1231,7 +1231,7 @@ class DB( HydrusDB.HydrusDB ):
         
         executable_manager = ClientExecutableManager.ExecutableManager()
         
-        executable_manager.SetCallables( ClientExecutableDefaults.GetAllDefaults( True ) )
+        executable_manager.SetCallableSockets( ClientExecutableDefaults.GetAllDefaultCallableSockets( True ) )
         
         self.modules_serialisable.SetJSONDump( executable_manager )
         
@@ -2999,14 +2999,16 @@ class DB( HydrusDB.HydrusDB ):
         
         # while this searches pending and current tags, it does not cross-reference current and pending on the same file, oh well!
         
-        cancelled_hook = None
+        cancelled_hook: collections.abc.Callable[ [], bool ] | None = None
         
         if stop_time_for_finding_results is not None:
             
-            def cancelled_hook():
+            def hook():
                 
                 return HydrusTime.TimeHasPassedPrecise( stop_time_for_finding_results )
                 
+            
+            cancelled_hook = hook
             
         
         results_dict = collections.Counter()
@@ -3036,7 +3038,7 @@ class DB( HydrusDB.HydrusDB ):
             # counter can just take a list of gubbins like this
             results_dict.update( loop_of_results )
             
-            if cancelled_hook():
+            if cancelled_hook is not None and cancelled_hook():
                 
                 we_stopped_early = True
                 
@@ -4339,7 +4341,7 @@ class DB( HydrusDB.HydrusDB ):
         
         #
         
-        self.modules_files_maintenance_queue = ClientDBFilesMaintenanceQueue.ClientDBFilesMaintenanceQueue( self._c, self.modules_hashes_local_cache )
+        self.modules_files_maintenance_queue = ClientDBFilesMaintenanceQueue.ClientDBFilesMaintenanceQueue( self._c, self._cursor_transaction_wrapper, self.modules_hashes_local_cache )
         
         self._modules.append( self.modules_files_maintenance_queue )
         
@@ -8237,15 +8239,16 @@ class DB( HydrusDB.HydrusDB ):
                 
                 executable_manager = ClientExecutableManager.ExecutableManager()
                 
-                executable_manager.SetCallables( ClientExecutableDefaults.GetAllDefaults( True ) )
+                executable_manager.SetCallableSockets( ClientExecutableDefaults.GetAllDefaultCallableSockets( True ) )
                 
                 new_options = self.modules_serialisable.GetJSONDump( HydrusSerialisable.SERIALISABLE_TYPE_CLIENT_OPTIONS )
-                
+
+                # noinspection protected-member
                 new_options_dict = new_options._dictionary
                 
                 #
                 
-                calls_to_add = set()
+                callable_sockets_to_add = set()
                 
                 # update open url calls
                 
@@ -8269,7 +8272,7 @@ class DB( HydrusDB.HydrusDB ):
                     
                     if path is None:
                         
-                        call = executable_manager.GetOSCallable( ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_URL )
+                        call = executable_manager.GetOSCallableSocket( ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_URL )
                         
                     else:
                         
@@ -8285,7 +8288,7 @@ class DB( HydrusDB.HydrusDB ):
                             continue
                             
                         
-                        calls_to_add.add( call )
+                        callable_sockets_to_add.add( call )
                         
                     
                     web_browser_executable_ids_and_names.append( call.GetIdAndName() )
@@ -8319,13 +8322,13 @@ class DB( HydrusDB.HydrusDB ):
                         
                         if path is None:
                             
-                            call = executable_manager.GetOSCallable( ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_FILE )
+                            callable_socket = executable_manager.GetOSCallableSocket( ClientExecutablePipelines.EXECUTABLE_PIPELINE_TYPE_SEND_SINGLE_FILE )
                             
                         else:
                             
                             try:
                                 
-                                call = ClientExecutableLegacy.ConvertOldFileCallToExecutableActualCall( path )
+                                callable_socket = ClientExecutableLegacy.ConvertOldFileCallToExecutableActualCall( path )
                                 
                             except Exception as e:
                                 
@@ -8335,10 +8338,10 @@ class DB( HydrusDB.HydrusDB ):
                                 continue
                                 
                             
-                            calls_to_add.add( call )
+                            callable_sockets_to_add.add( callable_socket )
                             
                         
-                        open_externally_executable_ids_and_names.append( call.GetIdAndName() )
+                        open_externally_executable_ids_and_names.append( callable_socket.GetIdAndName() )
                         
                     
                     open_externally_mimes_to_executable_ids_and_names[ mime ] = open_externally_executable_ids_and_names
@@ -8348,20 +8351,20 @@ class DB( HydrusDB.HydrusDB ):
                 
                 #
                 
-                new_callables = list( executable_manager.GetCallables() )
+                new_callable_sockets = list( executable_manager.GetCallableSockets() )
                 
-                existing_names = { c.GetName() for c in new_callables }
+                existing_names = { c.GetName() for c in new_callable_sockets }
                 
-                for call in calls_to_add:
+                for callable_socket in callable_sockets_to_add:
                     
-                    HydrusSerialisable.SetNonDupeName( call, existing_names )
+                    HydrusSerialisable.SetNonDupeName( callable_socket, existing_names )
                     
-                    existing_names.add( call.GetName() )
+                    existing_names.add( callable_socket.GetName() )
                     
-                    new_callables.append( call )
+                    new_callable_sockets.append( callable_socket )
                     
                 
-                executable_manager.SetCallables( new_callables )
+                executable_manager.SetCallableSockets( new_callable_sockets )
                 
                 executable_manager.SetClean()
                 
@@ -8529,6 +8532,47 @@ class DB( HydrusDB.HydrusDB ):
                 HydrusData.PrintException( e )
                 
                 message = 'Trying to update your options failed! Please let hydrus dev know!'
+                
+                self.pub_initial_message( message )
+                
+            
+        
+        if version == 695:
+            
+            try:
+                
+                self._Execute( 'DROP INDEX IF EXISTS file_maintenance_jobs_job_type_index;' )
+                
+                self._CreateIndex( 'external_caches.file_maintenance_jobs', [ 'job_type', 'time_can_start' ] )
+                
+                self.modules_db_maintenance.AnalyzeTable( 'file_maintenance_jobs' )
+                
+            except Exception as e:
+                
+                HydrusData.PrintException( e )
+                
+                message = 'Trying to update your file maintenance index failed! Please let hydrus dev know!'
+                
+                self.pub_initial_message( message )
+                
+            
+            try:
+                
+                # we made an update to session containers that includes a timestamp that wants to be 'now' in the update routine. we'll wash them through a save cycle to lock that in
+                all_session_container_names: list[ str ] = self.modules_serialisable.GetJSONDumpNames( HydrusSerialisable.SERIALISABLE_TYPE_NETWORK_SESSION_MANAGER_SESSION_CONTAINER )
+                
+                for name in all_session_container_names:
+                    
+                    session_container: ClientNetworkingSessions.NetworkSessionManagerSessionContainer = self.modules_serialisable.GetJSONDumpNamed( HydrusSerialisable.SERIALISABLE_TYPE_NETWORK_SESSION_MANAGER_SESSION_CONTAINER, name )
+                    
+                    self.modules_serialisable.SetJSONDump( session_container )
+                    
+                
+            except Exception as e:
+                
+                HydrusData.PrintException( e )
+                
+                message = 'Trying to update your session containers failed! Please let hydrus dev know!'
                 
                 self.pub_initial_message( message )
                 

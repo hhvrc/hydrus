@@ -55,7 +55,7 @@ class ManageClientServicesPanel( ClientGUIScrolledPanels.ManagePanel ):
         
         super().__init__( parent )
         
-        model = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_MANAGE_SERVICES.ID, self._ConvertServiceToDisplayTuple, self._ConvertServiceToSortTuple )
+        model: ClientGUIListCtrl.HydrusListItemModel[ ClientServices.Service ] = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_MANAGE_SERVICES.ID, self._ConvertServiceToDisplayTuple, self._ConvertServiceToSortTuple )
         
         self._listctrl = ClientGUIListCtrl.BetterListCtrlTreeView( self, 12, model, delete_key_callback = self._Delete, activation_callback = self._Edit, max_height_num_chars = 24 )
         
@@ -127,7 +127,7 @@ class ManageClientServicesPanel( ClientGUIScrolledPanels.ManagePanel ):
             
         
     
-    def _ConvertServiceToDisplayTuple( self, service ):
+    def _ConvertServiceToDisplayTuple( self, service: ClientServices.Service ):
         
         service_type = service.GetServiceType()
         name = service.GetName()
@@ -166,7 +166,7 @@ class ManageClientServicesPanel( ClientGUIScrolledPanels.ManagePanel ):
         return ( name, pretty_service_type, pretty_deletable )
         
     
-    def _ConvertServiceToSortTuple( self, service ):
+    def _ConvertServiceToSortTuple( self, service: ClientServices.Service ):
         
         service_type = service.GetServiceType()
         name = service.GetName()
@@ -1120,9 +1120,6 @@ class EditServiceClientServerSubPanel( ClientGUICommon.StaticBox ):
         self._log_requests = QW.QCheckBox( self._client_server_options_panel )
         self._log_requests.setToolTip( ClientGUIFunctions.WrapToolTip( 'Hydrus server services will write a brief anonymous line to the log for every request made, but for the client services this tends to be a bit spammy. You probably want this off unless you are testing something.' ) )
         
-        self._use_normie_eris = QW.QCheckBox( self._client_server_options_panel )
-        self._use_normie_eris.setToolTip( ClientGUIFunctions.WrapToolTip( 'Use alternate ASCII art on the root page of the server.' ) )
-        
         self._external_scheme_override = ClientGUICommon.NoneableTextCtrl( self._client_server_options_panel, 'https' )
         self._external_host_override = ClientGUICommon.NoneableTextCtrl( self._client_server_options_panel, 'host.com' )
         self._external_port_override = ClientGUICommon.NoneableTextCtrl( self._client_server_options_panel, '12345' )
@@ -1146,7 +1143,6 @@ class EditServiceClientServerSubPanel( ClientGUICommon.StaticBox ):
         self._use_https.setChecked( dictionary[ 'use_https' ] )
         self._support_cors.setChecked( dictionary[ 'support_cors' ] )
         self._log_requests.setChecked( dictionary[ 'log_requests' ] )
-        self._use_normie_eris.setChecked( dictionary[ 'use_normie_eris' ] )
         
         self._external_scheme_override.SetValue( dictionary[ 'external_scheme_override' ] )
         self._external_host_override.SetValue( dictionary[ 'external_host_override' ] )
@@ -1162,7 +1158,6 @@ class EditServiceClientServerSubPanel( ClientGUICommon.StaticBox ):
         rows.append( ( 'use https', self._use_https ) )
         rows.append( ( 'support CORS headers', self._support_cors ) )
         rows.append( ( 'log requests', self._log_requests ) )
-        rows.append( ( 'normie-friendly welcome page', self._use_normie_eris ) )
         
         if False: # some old local booru gubbins--maybe delete?
             
@@ -1199,7 +1194,6 @@ class EditServiceClientServerSubPanel( ClientGUICommon.StaticBox ):
         self._use_https.setEnabled( service_running )
         self._support_cors.setEnabled( service_running )
         self._log_requests.setEnabled( service_running )
-        self._use_normie_eris.setEnabled( service_running )
         self._external_scheme_override.setEnabled( service_running )
         self._external_host_override.setEnabled( service_running )
         self._external_port_override.setEnabled( service_running )
@@ -1224,7 +1218,6 @@ class EditServiceClientServerSubPanel( ClientGUICommon.StaticBox ):
         dictionary_part[ 'use_https' ] = self._use_https.isChecked()
         dictionary_part[ 'support_cors' ] = self._support_cors.isChecked()
         dictionary_part[ 'log_requests' ] = self._log_requests.isChecked()
-        dictionary_part[ 'use_normie_eris' ] = self._use_normie_eris.isChecked()
         dictionary_part[ 'external_scheme_override' ] = self._external_scheme_override.GetValue()
         dictionary_part[ 'external_host_override' ] = self._external_host_override.GetValue()
         dictionary_part[ 'external_port_override' ] = self._external_port_override.GetValue()
@@ -2012,7 +2005,7 @@ class ReviewServiceClientAPISubPanel( ClientGUICommon.StaticBox ):
         
         permissions_list_panel = ClientGUIListCtrl.BetterListCtrlPanel( self )
         
-        model = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_CLIENT_API_PERMISSIONS.ID, self._ConvertDataToDisplayTuple, self._ConvertDataToSortTuple )
+        model: ClientGUIListCtrl.HydrusListItemModel[ ClientAPI.APIPermissions ] = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_CLIENT_API_PERMISSIONS.ID, self._ConvertDataToDisplayTuple, self._ConvertDataToSortTuple )
         
         self._permissions_list = ClientGUIListCtrl.BetterListCtrlTreeView( permissions_list_panel, 4, model, delete_key_callback = self._Delete, activation_callback = self._Edit, max_height_num_chars = 12 )
         
@@ -2048,7 +2041,7 @@ class ReviewServiceClientAPISubPanel( ClientGUICommon.StaticBox ):
         CG.client_controller.sub( self, 'ServiceUpdated', 'service_updated' )
         
     
-    def _ConvertDataToDisplayTuple( self, api_permissions ):
+    def _ConvertDataToDisplayTuple( self, api_permissions: ClientAPI.APIPermissions ):
         
         name = api_permissions.GetName()
         
@@ -2062,7 +2055,7 @@ class ReviewServiceClientAPISubPanel( ClientGUICommon.StaticBox ):
         return display_tuple
         
     
-    def _ConvertDataToSortTuple( self, api_permissions ):
+    def _ConvertDataToSortTuple( self, api_permissions: ClientAPI.APIPermissions ):
         
         name = api_permissions.GetName()
         
@@ -3576,7 +3569,7 @@ class ReviewServiceIPFSSubPanel( ClientGUICommon.StaticBox ):
         
         self._ipfs_shares_panel = ClientGUIListCtrl.BetterListCtrlPanel( self )
         
-        model = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_IPFS_SHARES.ID, self._ConvertDataToDisplayTuple, self._ConvertDataToSortTuple )
+        model: ClientGUIListCtrl.HydrusListItemModel[ tuple[ str, int, int, str ] ] = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_IPFS_SHARES.ID, self._ConvertDataToDisplayTuple, self._ConvertDataToSortTuple )
         
         self._ipfs_shares = ClientGUIListCtrl.BetterListCtrlTreeView( self._ipfs_shares_panel, 4, model, delete_key_callback = self._Unpin, activation_callback = self._SetNotes, max_height_num_chars = 12 )
         
@@ -3599,7 +3592,7 @@ class ReviewServiceIPFSSubPanel( ClientGUICommon.StaticBox ):
         CG.client_controller.sub( self, 'ServiceUpdated', 'service_updated' )
         
     
-    def _ConvertDataToDisplayTuple( self, data ):
+    def _ConvertDataToDisplayTuple( self, data: tuple[ str, int, int, str ] ):
         
         ( multihash, num_files, total_size, note ) = data
         
@@ -3613,7 +3606,7 @@ class ReviewServiceIPFSSubPanel( ClientGUICommon.StaticBox ):
         return display_tuple
         
     
-    def _ConvertDataToSortTuple( self, data ):
+    def _ConvertDataToSortTuple( self, data: tuple[ str, int, int, str ] ):
         
         ( multihash, num_files, total_size, note ) = data
         

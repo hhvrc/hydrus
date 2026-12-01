@@ -635,7 +635,7 @@ def _GetOverrideDBDir():
     return None
 
 
-def FigureOutDBDir( arg_db_dir: str ):
+def FigureOutDBDir( arg_db_dir: str | None ):
     
     switching_to_userpath_is_ok = False
 
@@ -663,7 +663,6 @@ def FigureOutDBDir( arg_db_dir: str ):
             
             switching_to_userpath_is_ok = True
             
-        
     else:
         
         db_dir = arg_db_dir

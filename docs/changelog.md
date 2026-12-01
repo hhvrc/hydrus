@@ -7,6 +7,148 @@ title: Changelog
 !!! note
     This is the new changelog, only the most recent builds. For all versions, see the [old changelog](old_changelog.html).
 
+## [Version 697](https://github.com/hydrusnetwork/hydrus/releases/tag/v697)
+
+### misc
+
+* radically improved repository definition re-processing time. after the PTR definitions reprocess last week, I noticed it wasn't running as fast as I expected. content re-process uses some optimisations to handle the exact same situation, and after looking at it, I saw that definitions was not doing the same thing. I've now implemented this, and in my test situation, re-processing definitions went from 50k/s to 400k/s! I am sorry for those who sat through an hour or more slog with the PTR work--should be much nicer in future
+* fixed system predicate parsing for 'system:has url' in regex and url class modes when the incoming regex or url class name includes uppercase letters. for regex, we'll read any `(?P<name>...)` stuff correctly, and url classes should match regardless of capitalisation (I think url classes actually did work before, but they didn't remember their capitalisation through the parse, so that's more of a display fix). this fixes such predicates sent through the Client API. also added some unit tests for this (issue #2122)
+* fixed a harmless but not great error popup when you launch the media viewer with a file focused in a particular position (a bunch of categories like 'the first file in the thumbgrid when the n first files in the thumbgrid are selected', I think), delete that file in the media viewer such that it is removed from the original thumbgridview, and then close the media viewer and make a navigation step that relies on the 'previous focus' media. the 'slide this to a new valid position' logic for the 'previous focus' guy was simply bad and not clearing correctly in all cases. fixed now, and there's a guard to nullify similar errors in future (issue #2118)
+* added a link in the Client API help to `https://github.com/micnorian14/wd-e621-hydrus-tagger`, which is a new and currently maintained fork of this AI tagging project for hydrus. if you use the old branch of this tech, check out this repo and review the updates
+* same guy has forked and optimised the Hydrus Video Deduplicator, so this is added to the Client API help too: `https://github.com/micnorian14/hydrus-video-deduplicator`. it might get pulled back into the original project, and another user is working hard merging more improvements, so if you use this tool, watch this space
+
+### sessions and session cookies
+
+* building on the recent session cookie clearing timer, network sessions are now only 'touched' to reset the cookie expiry when we actually do network work on them or change cookies. previously, any object lookup, including to consult for the 'review cookies' UI or stuff like login checks, was doing a touch, leading to this stuff to take longer to time out the more you checked to see if it had timed out yet
+* the 'review session' UI now says when a session was last used/modified
+* fixed editing cookies in the 'review cookies' panel when you edit the domain, path, or name (it was not deleting the old cookie correctly)
+* I renamed 'review session cookies' and similar to 'review cookies'. the word 'session' refers to both the umbrella that holds all the gubbins for a network connection and it is a specific type of ephemeral cookie. it is valid to say a session's session cookies, but that's not helpful, so I'll try and phase out the former term when it is ambiguous
+
+### executable manager
+
+* the 'send single file' and 'get metadata for a single file' executable types now support md5, sha1, and sha512 hashes as input parameters. if a file is missing this data on a call but is nonetheless local, the error handling schedules an 'other hash' regen and the message to the user says 'try again in a bit'
+* the executable manager now only sends the required input parameters to a call. previously it would provide all possible params, but it is now more judicious. this saves a file system hit for a path check on file calls that only need the hash, and it allows calls on non-local files when only, say, a hash is needed
+* missing file paths or file URIs on non-local files have some nicer handling, although I think you'd have to pull a rabbit out of your hat to trigger one of these
+* fixed the 'file_id' parameter for 'send single file' commands IRL, outside of the options window test environment
+* fixed an issue where edited local process calls that were not expecting a response were nonetheless defaulting to saving (and then doing nothing with) stdout to a temp file
+
+### dupe search
+
+* the pair search optimisation that says 'do the rest of the search in one step', often seen in UI as something like '4,000/1,234,567' for a while before the result comes back, now considers how big the '1,234,567' side is. while the old optimisation is still faster than a block-based search, it seems to take about 1 second for each 100k pairs to set up. if the remaining search is larger than 200K and 10% of your total pair count, I now just use the master potential pair table and filter to the in-memory pair set. this will still take a couple seconds, and it may have bad performance in certain situations, but let's see how it goes IRL
+
+### boring stuff
+
+* cleaned up some lazy job status logging for stuff like db table analyze work summaries
+* cleaned up some of the 'upload pending' job to be cleaner and report nicer
+* cleaned up some of the executable manager code with tighter type hinting
+* cleaned up some duplicated code in 'review cookies'
+* updated mkdocs-material to from `9.7.7` to `9.8.2` for standard security patches
+* removed the old macOS app build files from static dir and the 'running from app' checks during program init
+
+## [Version 696](https://github.com/hydrusnetwork/hydrus/releases/tag/v696)
+
+### PTR definition problem
+
+* several users reported their PTR processing suddenly encountered a critical definition error! if you got it too, or get it, please do not panic. the server burped because of a rare race condition and delivered insufficient data last saturday. I am figuring out a serverside fix with the hope that in a few days a client will be able to step over the gap and never notice there was an issue. please bear with me and expect to unpause any halted repo sync in a few days
+* the actual problem is there was a very rare race condition in how updates are generated. it required a user to upload tags at the same time as updates for the last update period were being generated at the same time as a very slow maintenance job was running, and then it needed an unlucky dice roll. this has not happened in the 15-odd years the PTR has been running, and the respective code here is so old there isn't even a git record. I have now fixed the issue so it will not happen again
+* we still have the problem on the PTR that did happen. the update built on 2026-11-14 was missing one or more ids. I am doing an investigation now to figure out exactly which ids we are talking about so we can roll out a manual fix to the database. hold on for a bit please, and in a couple days I hope to say 'ok unpause now' and it'll all just work again no worries
+
+### misc
+
+* you can now import/export/duplicate import folders. a little label on the panel says be careful doing this for a couple reasons (privacy leak when sharing and some service migration pains)
+* you can now import/export/duplicate export folders. there's a new warning label here too
+* fixed a regression in v695 where the video seekbar text disappeared
+* fixed a regression introduced in v695 mainloop refactor when downloading more than one file at once from a hydrus file repository
+* loading up the pending count of file maintenance jobs is now twice as fast in CPU terms (I/O on initial fetch can still be a little slow)
+
+### user submissions on image resizing and close pages api
+
+* thanks to a user, we have fixes for several (stupid) image resizing typo-bugs I had made that mostly meant optimisations were not kicking in or the incorrect interpolation algorithm was being selected when interpolating (scaling up) images in many non-media-viewer contexts like 'get me a bigger version of this thumb right away'
+* also added is a query param to the render API endpoint to allow setting the resizing interpolation algorithm
+* also adds safety clamp to the render quality param when using animated WebP so Pillow doesn't error
+* Changes the wording for ZOOM_CUBIC to "bicubic interpolation" rather than "4x4 bilinear interpolation" which is incorrect.
+* the Client API gets a new `/manage_pages/close_page` call! it takes a page_key and closes the page immediately, skipping user-interaction for any potential 'are you sure?' stuff
+* Client API version is now 97
+
+### network stuff
+
+* hydrus now clears "session" cookies (i.e. those with no fixed expiry) after thirty-six hours of domain inactivity. for a long long time, hydrus has not aggressively cleared session cookies, since it is useful sometimes to hang on to them, but it has been causing issues on some sites with them piling up, so I'm instituting a pragmatic and KISS answer. if you'd like something different than thirty-six hours, check the new setting under `options->connection`. I may revisit this with a more aggressive system, or per-cookie timeouts, and likely an option to purge on every client restart, so let me know how you get on
+* with thanks to several users' contributions, we have some curl_cffi improvements--
+* a number of connection timeout (error 28) errors are now caught correctly and converted to something hydrus understands
+* two new checkboxes under `options->connection` now handle whether jobs under curl_cffi should strip the User-Agent header set by hydrus--you can select to do it generally, or only when the hydrus-side header comes from the default global context. default settings here are to strip in all situations, preserving old behaviour. I expect to migrate this, like curl_cffi in general, to a simpler per-domain yes/no in future
+
+### duplicate pair search CPU optimisations
+
+* duplicate pair search caches now remember their sort status, whether sorted for fast search or rich estimates, and do not repeat sorts. they pass on their sort state to child caches they spawn
+* duplicate pair search caches now defer deletes in many cases, saving much CPU time when we run into millions of rows
+* duplicate pair search caches are better about cleaning up their internal mapping indices during a particular sort of destructive pop-iteration
+
+### boring stuff
+
+* I removed a couple old requirements.txts from the build folders. we use the pyproject.toml now, and these old files were not being updated and just giving dependabot warnings
+* added dynamic typedefs to the multi-column list model and panel code, so they know what they are supposed to hold
+* went through all 60-odd lists in the program and added typing decorators to their init and row presentation/sort code so they better know what's flying around. good news is there were no problems, but now we know
+* also cleared out some stub methods that weren't doing anything and allowed my custom serialisable list/dict objects to figure out their types better too. lots of inferred type hinting now just werks
+* misc linting and type hinting
+
+## [Version 695](https://github.com/hydrusnetwork/hydrus/releases/tag/v695)
+
+### seekbar
+
+* to relieve the 'oh my click did something else because I didn't notice the tiny gap below the seekbar in fullscreen mode' issue, if the current media has a seekbar and it is wide but not quite tall enough for the window--think a vid like 1920x1078 in fullscreen--hydrus now drops that media the couple pixels down so the seekbar is flush with the bottom edge whenever 'centering' that media. you can change the pixel gap threshold for this (default 20) or turn it off entirely, under `options->media playback`
+* this 'move down' mode should work well in UI scales larger than 100%, but you will still sometimes get videos with a little gap at the bottom when the height of the media matches the height of the window; there are no easy and excellent technical solutions for this right now, but if you want me to add an option to always drop it a virtual pixel and thus always leave a little gap at the _top_, I can do it
+* fixed an issue where in fullscreen borderless in some UI scales, the seekbar does not pop up to full size if the mouse is at the bottom of the screen
+* UI scales greater than 100% should draw the border around the scanbar a little better. not perfect yet
+
+### more memory-efficient duplicate work
+
+* a user did some great memory and CPU profiling on larger potential duplicate pair filtering and found bloat due to massed primitive object duplication. I have worked on this and potential duplicate filtering should now use at least 67% less memory, and in complicated situations 90%+
+* specifically, the core search atom of this system is now completely deduplicated in all cases, so any new search is pointing to the same memory store, and only containers need be recreated
+* further, I reworked a rich index used to search these guys at the object level to now use these new objects, compressing used data a bit more, particularly in search spaces of millions of rows
+* when you do hit large search spaces, I _think_ this compressed tech will also save a bunch of CPU when updating and re-initialising searches. let me know how it goes
+* also fixed a bug in 'group mode' potential duplicate pair search that wasted a little CPU and in very very rare cases might deliver a pair with a file outside the group
+* also, the 'clear search context' signal, which happens when a user purges all potential dupes from the db, is better about clearing out data here
+
+### exe manager
+
+* the new and still-under-testing 'get metadata for a single file' job type under `options->external programs` now shows a 'result parsing' box with the same basic UI as in 'manage parsers'. write up a json or html parser for whatever you are getting back on stdout or stderr, and the newly updated test panel will show your raw and parsed output!
+* next step here is to migrate the legacy 'file lookup scripts' tag suggestions box to be a 'go ask external thing for tag suggestions' guy, and then you'll be able to pipe whatever ai model or script you can think of that eats a file reference and generates tags right into 'manage tags'
+
+### misc
+
+* fixed some crazy, probably truncated animated gifs that were raising errors when Pillow tried to iterate through their num_frames
+
+### patreon
+
+* nothing bad is happening, but my personal situation is changing a little and I will be closing my Patreon page later this month. the links and pages in the help are removed today to prep for this
+* I expect to keep working on hydrus just like normal, with regular schedule
+* thank you to everyone who supported over the years. I really appreciate it!
+
+### environment stuff
+
+* for advanced source users, the setup_venv.py now tentatively supports python 3.15, with the proviso that you need to select advanced/test on everything and you will not get lz4 (some memory savings) or jxl (the filetype) support yet
+* removed the 'openssl' version line from `help->about`. this wraps the system version, not anything the python venv actually controls, and isn't particularly helpful. the old-date-despite-being-updated is sometimes confusing/worrying for users, too. EDIT: ironically, we ended up looking at openssl versions despite it being non-python this week when we went through some dll fun. I'll bring this back, and other versions we can see, in a new about tab
+
+### boring stuff
+
+* fixed a double-layout-set on the main gui that was raising a warning in PyQt6
+* a routine that streams blocks of data from external executable calls (for ffmpeg video rendering and silent audio checks) now does a CPU-efficient sleep (this continues some CPU-thrashing code cleanup work I started a few months ago)
+* the fast event processor 'job schedulers' are optimised a little and have less per-loop overhead
+* when thread slots are saturated (this happens in the downloader system when there are lots of downloaders waiting to work) downloader jobs now back off on reattempts, slowly moving from 10 second to 180 second waits
+* I wrenched the parser edit ui's edit and test panels apart--very ugly decoupling, and there is more to do--so I could embed the edit UI in the executable callable panel
+* the edit parser panel now has a nicer Qt update signal on any changes
+* a bunch of list handling tools (mass unions, iterator reshapers, some auto-throttling chunkers) have nice type hints, so all callers know the shape of what they are getting back based on what they are giving
+* bit of misc linting
+
+### boring mainloop refactoring
+
+* I did a KISS and merge pass on my manager daemons, such as the things that run file maintenance, sibling/parent calc, and subscriptions. a bunch of timing/waiting code is more solid, but I may need to revisit this to check on some edge cases, particularly around a remaining ugly knot of when new jobs come in while a daemon is cleaning up what it thinks is the final job. I'll keep pushing on this
+* the parent class of mainloops now handles the pausing between loops; every subclass now receives desired work period and returns 'still work to do' status, and the parent makes waiting decisions based on this, in a unified way
+* forced wait times are also now handled by the parent class
+* the separate idle/work waits are merged and wakes are handled instead by current work state logic
+* the top mainloop now handles most 'check if shutting down' calls
+* all nine mainloop managers now do CPU-efficient sleeps when not working, which should reduce some thrashing in busy clients
+
 ## [Version 694](https://github.com/hydrusnetwork/hydrus/releases/tag/v694)
 
 ### misc
@@ -281,146 +423,3 @@ title: Changelog
 * the favourite tags list is now only refreshed across your autocomplete dropdowns if it actually changes on an options ok
 * some custom-colour widgets now only redraw themselves if darkmode actually flips on options ok
 * fixed a mermaid chart in the 'virtual memory in linux' help
-
-## [Version 687](https://github.com/hydrusnetwork/hydrus/releases/tag/v687)
-
-### misc
-
-* the popup toaster is now very anti-taking-focus. if you navigating the thumbs via keyboard while popups bounce around doing their thing, particularly subs, they should now be less likely to steal focus from what you were doing. even clicking buttons shouldn't do it. this is mostly an experiment, so let me know how it works out
-* updated `mkdocs-material` from `6.7.1` to `6.7.7` due to a dependbot alert about an XSS issue with the search box
-
-### simpler menubar
-
-* in an effort to make the main gui's top-level menubar menus thinner and easier to mouse through, a machete has been applied. long labels are reworked or banished, 'manage x...' is now generally just 'x...', and some 'x and y' are now 'x/y', and some big weird things are pushed down to a submenu. Some tooltips are altered to help. I apologise for the jolt to muscle memory here, but I've been meaning to do this for ages and I'm trying to pack a bunch into one bigger frustration than continually reworking it in dribs and drabs
-* one thing I'm not totally happy with is the 'pending' menu. putting the count of pending stuff at the top of the submenu keeps it tucked out of the way, but if you find you are clicking that and not 'commit' two weeks from now, I'll need to re-do it
-
-### menubar boring details
-
-* under the 'file' menu, I clipped the labels a bit
-* the 'undo' menu is fine
-* under the 'pages' menu, I pushed the page count and weight measure to a 'weight' flyout submenu, the 'sidebar and preview panels' submenu is now just 'sidebar', and the 'new x page' labels are clipped
-* under the 'database' menu, all the long backup gubbins is put into a 'backup' submenu, 'move media files' is renamed to 'locations', and 'file viewing statistics' is renamed to 'clear'
-* under the 'network' menu, 'downloader components' are folded into 'downloaders' and the 'logins' legacy label is pushed to the submenu. also, an ancient ancient and hacky tumblr GDPR click-through patch is removed
-* under the 'services' menu, we just have 'review', 'edit', and 'administrate'. this is another "manage" to "edit" change, which is nomenclature borne from a stupid old technical difference that doesn't matter to the end user and which I am slowly changing. also this weird 'import update files' job is pushed to an 'advanced' submenu
-* under the 'tags' menu, everything is cut to the bone and 'manage where siblings and parents apply' is pushed down to an 'advanced' submenu
-* under the 'pending' menu, the count is now pushed to the flyout submenu, making the top menu just your service names. should make it both thinner and less bouncy as things are pending/uploading in the background
-* under the 'help' menu, I clipped a couple things
-* I think I updated all the help docs to point to the new labels, but let me know if you see something I missed
-
-### executable manager
-
-* the executable manager is now real. check it out under the 'external programs' options page. it supports 'open single file' and 'open url' pipelines to start, and like other hydrus things the objects can be exported and shared between users in a bunch of ways
-* the 'default programs' options page uses the new executable manager. your existing launch paths will be converted to the new system. feel free to rename them. if you are feeling brave, poke around and make your own callable
-* when you do 'open externally' on a file or URL, it all works on the new system. this includes stuff like hyperlinks. the call is cleaner, more secure, and has nicer failure reporting
-* added a 'show PATH' button to the exe manager's process call edit panel. it throws up the PATH as hydrus sees it with a bit of blurb
-
-### exe manager boring stuff
-
-* on init or update, an exe manager is created and populated with defaults or a migration of your existing string launch paths
-* the exe manager now tracks dirty/clean status and is plugged into the normal manager save checker
-* the existing 'open url/file' options are converted to the new calls, and the new exe manager is populated with executables for the old launch paths
-* all the 'default programs' UI is converted to the new 'select which exe' system. it provides live choices from the current the 'external programs' page
-* hooked up some extra safety code to make sure the exe manager provides the fallback default OS call when there is nothing else set, and to remove defunct items on dialog ok and such
-* process calls in the executable manager system now clean their parameters on init, deserialisation, or simple dialog editing. newlines are removed, leading or trailing whitespace is stripped, and multiple whitespace is collapsed to single
-* wrote some migration code for the legacy string templates to the new executable callable objects
-* cleaned up the whole 'open url/file' pipeline of all sorts of old cruft, and updated it to work on media results rather than media singles (part of a long-time cleanup job). similarly deleted a bunch of old code
-* wrote more safety code to inject and fall back to the 'open with default OS call' for 'open file/url' calls that have no options set up for whatever reason
-* fixed some edge case harmless errors when hitting 'open file/url' in the media viewer in the moment it is closing
-* all the open file/url calls now catch the new exceptions and report in nice info popup dialogs when things go wrong
-* fixed some tucked away 'open this url' menu entries (stuff like the regex help link) that were using the wrong 'launch url' call in last week's multi-browser-launch-options refactor
-* refactored some 'populate exe manager with defaults' code to share the same call
-* refactored the executable manager action calls out of the manager to their own file and moved some 'open url with default browser' calls in there too
-* refactored the 'open help docs here' to better tapdance around the new 'open url' pipeline
-* wrote up a slender gui-executable-actions wrapper module for all 'open url/file' commands so if there is error, there is always an UI context upon which to throw up an information error message dialog. there is better testing and error reporting when trying to open a non-local file externally
-
-## [Version 686](https://github.com/hydrusnetwork/hydrus/releases/tag/v686)
-
-### misc
-
-* the 'give child windows a tool flag' test setting went well, and I am switching everyone to use this mode as default now. if you have trouble with 'review services' or similar, please hit `options->gui` and hit the new `BUGFIX: Set child windows as non-tool flagged`
-* the `force that hitting Enter/Return on radio button lists triggers a dialog ok` checkbox is now set to true by default, and everyone is switched over this week. same as before, the test went well. if you prefer it the other way, please hit up `options->gui` and switch it back
-* the content summary strings in the duplicate auto-resolution thumbnail pair lists have some formatting improvements: the 'add mappings a, add mappings b, add mappings c...' stuff is now 'add mappings: a, b, c'; different service lines are now newline-separated; and the thumbnail rows are a little taller by minimum to typically fit this text in better
-* decided to finally remove the long-time disabled 'potential pairs' line from Mr Bones. the newer duplicates page with its fragmentary and cancellable search handles all this better, and since the potential pairs space exists only for local files rather than Mr Bones's ability to look into deleted files, it is best just not to bring this number back here. He now only handles total dupes and alternates made
-* improved the maths behind the alternates counts in Mr Bones. it also works a bit faster. the 'x alternate groups' number is now filtered correctly according to the current search context, and some interesting edge cases are consciously handled so a search for 'system:file relationships - number of alternates = 0' produces the correct 0/0 results. there's a couple of ways of looking at these numbers and I've taken the most conservative to occasionally undercount but never overcount
-
-### new thumbnail grid rendering tech
-
-* we've been testing out a new, cleverer way of rendering the thumbnail grid. it works and looks basically exactly like the old system for now but will support new layouts and resizable thumbs in future. we are happy with the test, so I am switching everyone to use it today. ideally, you do not notice any differences. if you suddenly do have trouble with your thumbs, hit up `options->thumbnails`, switch off the new rendering mode, restart the client, and let me know
-* I made the 'which file to select when you press an arrow/page key' work more humanly in the new grid; now, if your current focus file is removed and you then press a movement key, the 'ghost selection' media is now selected, re-initialising your position. previously, it would navigate _from_ the ghost to a neighbour, which always felt weird. also, the ghost is now the _next_ non-removed file (used to be previous), unless the removees stretch to the end of the list, in which case the _previous_ is chosen. this feels a bit more natural and catches some odd cases since previously it worked on selections rather than removees
-* this is more controversial and may mess with muscle memory, but I have also made it so a shift-select does not move the "navigate from here" ghost. this ghost now sticks to the current focus. if this drives you crazy, there is a new checkbox under `options->thumbnails` to switch back to moving the ghost to the last file you hit to alter the shift-selection. if you understand what this means, you are a true patrician and I personally recommend mapping ctrl and shift to your mouse. also, I may start rendering the ghost as a dotted line or something just like you'd get in a file explorer or something
-* as part of this, I fixed an issue with the new tech where it could have trouble finding a new media to select after certain removal of non-selected items, for instance after zero-selection archive/delete filtering or a background file delete
-* fixed the enable-reactivity of the ctrl- and shift-selection checkboxes under `options->thumbnails`
-* I fixed up some various other focus items and 'these were selected in the current shift-select' variables that were not properly cleansing themselves after a media remove event
-* the new graphics view thumbgrid test can now process an interactive 'entry dialog' content update shortcut
-* fixed a trace error with the interactive 'entry dialog' command when nothing is selected in the thumbgrid
-
-### new ways to open files and urls externally
-
-* in prep for the exe manager taking over, the options for 'default programs' that handles web browser calls and 'open externally' for different filetypes are updated
-* the web browser setting is now a list of calls, so you can set up alternate web browsers or profiles if you like. if you have multiple, the top one is selected for quick/default url-openings and in the media 'urls' menu you now get multiple submenus to choose which one you want
-* the file 'open externally' has two changes--now you can set the default 'open externally' call for "all files" and "all images/videos/whatever" as well as for individual filetypes. I hope this makes it simpler to just switch from x image viewer to y for everything while still allowing something special for avif or whatever. your existing options are going to be eaten up and converted to the simplest suitable umbrella solution
-* and, secondly, each of those entries now support multiple calls, so you can say 'open images with x program or y' and then, like with the urls, the top item is the default for quick actions but otherwise your media 'open externally' menu is going to dynamically expand into multiple options if you set that up
-* the string program cals are all going to be converted to the exe manager in a week or two. feel free to add new paths now, or wait for that, at which point you'll be selecting from a dropdown here
-
-### potential pair discovery scheduling logic
-
-* I cleaned up a bunch of edge-case logic around how files are set to be searched for potential pairs. an interesting bug (#2086) revealed that previously-deleted files were not being scheduled for re-entry into the potential pairs search system, and when I looked into it, this revealed some more messy logic. I've cleaned it up and now blank square files are 'find similar files' searchable
-* first off, when a previously deleted file is re-imported, it is now scheduled for potential-pair discovery as expected
-* further, the determinant of whether a file should be searched for potentiar-pair discovery is now strictly that it has non-blank phashes. files with blank or near-blank phashes are now entered into the search tree, but they are not scheduled for potential pair discovery (blank files produce many false positive pairs, so we do not want them)
-* the 'ensure file is in similar files search system' job is now careful to only consider that question, and it no longer triggers any pixel or phash regens
-* files that are discovered to have no useful phashes are deregistered from the system correctly. previously, some pixel hash and re-import events would trigger an accidental listing or not trigger a proper delisting; now the logic is KISS
-* all files that currently have no phashes (blank files and some weird non-renderable things) are scheduled for a phash regen on update, which will make 'system:similar to' work for them
-* identical blank files (we had an example of two pure white comic pages with the same resolution, once) that share the same pixel hash will no longer naturally appear in the potential pair search
-* pasting a blank or near-blank image into the 'system:similar files' panel also now produces phashes in the box. it is now possible to search for blank and blank-like images with this system. if you are interested, the blank phash is `8000000000000000`. paste it in once the maintenance has caught up here and brace yourself for a rollercoaster ride
-* the names and descriptions of the 'check for membership in...' and 'regenerate perceptual hashes' file maintenance jobs are clarified
-
-### boring stuff
-
-* fixed an issue where non-advanced users saw the 'external programs (TESTING)' page in the options lol
-* cleaned up the application processing code's responses and formalised that a shortcut will be caught if it matches an entry, not only if it matches and the command produced an arbitrary result. if you say 'copy bitmap' when no file is selected, the shortcut is swallowed there; it won't go "ok nothing happened" and see if anything higher matches your shortcut
-* a user reported an interesting statistical bug in the duplicate pairs fragmentary search; where it does a confidence interval check, in one case it had more searched items than the entire search space. it seems this was a race condition. I have wrapped all the code in proper locking, added nicer guards before the math, and tidied up some redundant code along the way
-* misc linting and typing, blah
-
-## [Version 685](https://github.com/hydrusnetwork/hydrus/releases/tag/v685)
-
-### misc
-
-* the 3-second tooltip micro-notification experiment on the 'edit notes' 'copy urls' button worked out, so I wrote the code up properly and made it so all 20+ copy icon buttons across the program say something like 'Copied!' or 'Copied x ratings!' on click, all 23+ paste icon buttons similarly do 'Pasted!' or 'Pasted x texts!'. I'll slowly integrate this into other buttons that do a thing that isn't immediately obvious
-* the media viewer right-click menu's 'volume' submenu now has a volume slider rather than the list of checkboxes
-* fixed a recent regression that was stopping the media viewer from finding and activating an already-existing manage tags window when you did 'manage tags' from the media viewer--it was instead creating multiple windows, which is not desired (#2085)
-* if you have very large or very small thumbnails, the thumbnail pair lists in auto-resolution now size better, setting saner min/max sizes for the thumbnail item cells and scaling thumbs to that size when a min/max limit applies (#2079)
-* added a 'show anything with specific bandwidth rules' checkbox to 'review bandwidth usage'. if you import a downloader and it comes with bandwidth rules, you can now find those without having to actually use the site
-* added a 'can you run the client headless? (not yet)' to the FAQ page, and then added a test line to it from a user who found a possible way
-
-### alternate software
-
-* expanded and formalised the 'if you like hydrus, maybe you will like this software too/instead' section in the help here: https://hydrusnetwork.github.io/hydrus/getting_started_files.html#other_software
-* as part of this, I am listing three hydrus-adjacent projects that are coming into public this month, same way as I list stuff in the Client API page. feel free to check them out! they are--
-* IDHAN (https://github.com/KJNeko/IDHAN) - A high-performance hydrus-like media manager server with a web UI. Very sophisticated.
-* Naiad (https://github.com/scoopscoop/naiad-net) - A hydrus-like media manager with its own PTR-style tag-sharing solution.
-* refr (https://github.com/therandomlance/refr) - An Immich-like with a focus on managing art reference images.
-* if you create your own hydrus-like or similar tech that hydrus users may like, please link me and I'll list it there!
-
-### executable manager
-
-* I invite advanced users to play with this again (`options->external programs`). there's a little change in the call we were playing with last week
-* after talking it out with people, I realised it would be better not to have two 'local process calls' for 'one template string' vs 'command + list of params', and updated the current prototype object, which was the former, to be the latter. thus the current terminal call is updated to have an exe and a list of params with replacement strings, rather than just one template string. it calls the process directly with the params all nice and separate rather than a raw string to your shell, so no quotespam needed. although editing separate params is more of a pain than just a text box, it is neater and more secure to only do it like this, saving us several headaches, and the only blocking cost of eliminating the worse yet easier option is writing some good UI to make editing the better option easier
-* I've therefore tried to make some decent edit UI. nice and simple exe and param list, and copy/paste buttons so you can just paste a raw template if you have a nice simple one
-* the 'availability call' and 'which availability call' settings are gone; we now just do a `which` on the given exe. this breaks the macOS 'open "Google Chrome" blah' calls, but we'll revisit this if it ever proves a big problem
-* the 'open externally' job now provides 'file hash (sha256)' and 'file id' input parameters
-* some stuff is renamed from, say, 'local terminal call' to 'local process call' and so on to reflect the changes around here
-* improved some labels and update signals in the ui--stuff like updating the example templates on a string processor change
-
-### new thumbnail grid test
-
-* advanced users are encouraged to play with this more (`options->thumbnails->New Rendering Tech Test`). I think we have it pretty much nailed down now and so I'm mostly just optimising and cleaning in prep for switching everyone over, and I'd like to see if there are any more visual bugs lurking
-* a bug in the new thumbnail grid test where thumbnails would not redraw is fixed. it turned out there was some duff redraw logic when the 'fade thumbnails' option was off
-* set it so the new thumbnail grid only registers with the animation timer while it has thumbs animating--as soon as there is no more work, it delists itself
-* the new thumbnail grid no longer attempts to animate thumbs if it is not currently on a visible page; it just schedules them for instant draw
-* a thumbnail now correctly understands it is no longer animating if its paint errors out or its fade-in time or backing pixmap are invalidated, which triggers the above delisting
-* added `help->debug->report modes->graphics view thumbnail update report mode`, which spams a bunch of decisions about the new painting tech to log
-
-### boring cleanup
-
-* did some MainLoop Daemon refactoring, just getting over a hump to move some responsibility to the superclass
-* moved to nicer ui-cleanup calls in a bunch of my async code

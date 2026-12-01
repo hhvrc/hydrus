@@ -54,13 +54,15 @@ _I do not make or contribute to these! I can guarantee nothing about them. Check
 
 ### Auto-taggers
 
-* [hydrus-dd](https://gitgud.io/koto/hydrus-dd): DeepDanbooru tagging for Hydrus.
-* [wd-e621-hydrus-tagger](https://github.com/Garbevoir/wd-e621-hydrus-tagger): More AI tagging, with more models.
+* [wd-e621-hydrus-tagger (new)](https://github.com/micnorian14/wd-e621-hydrus-tagger): Newer fork of an AI tagger project for hydrus.
+* [wd-e621-hydrus-tagger](https://github.com/Garbevoir/wd-e621-hydrus-tagger): Old system that supports more AI tagging and models than DeepDanbooru.
+* [hydrus-dd](https://gitgud.io/koto/hydrus-dd): Old DeepDanbooru tagging for Hydrus.
 
 ### Misc
 
-* [Hydrus Slideshow Frame](https://github.com/apampurin/hydrus-slideshow) ([opendesktop](https://www.opendesktop.org/p/2362439/)): KDE Plasma Widget slideshow photo frame
-* [Hydrus Video Deduplicator](https://github.com/hydrusvideodeduplicator/hydrus-video-deduplicator): Discovers duplicate videos in your client and queues them for the duplicate filter. 
+* [Hydrus Slideshow Frame](https://github.com/apampurin/hydrus-slideshow) ([opendesktop](https://www.opendesktop.org/p/2362439/)): KDE Plasma Widget slideshow photo frame.
+* [Hydrus Video Deduplicator](https://github.com/hydrusvideodeduplicator/hydrus-video-deduplicator): Discovers duplicate videos in your client and queues them for the duplicate filter.
+* [Hydrus Video Deduplicator with optimizations](https://github.com/micnorian14/hydrus-video-deduplicator): Fork of the above that works faster!
 * [HydrusTools](https://github.com/GiovanH/HydrusTools): Toolkit for multiple kinds of metadata management and organisation.
 * [tagrank](https://github.com/matjojo/tagrank): Shows you comparison images and cleverly ranks your favourite tag.
 * [hyextract](https://github.com/floogulinc/hyextract): Extract archives from Hydrus and reimport with tags and URL associations.

@@ -1,4 +1,5 @@
 import threading
+import time
 
 from hydrus.core import HydrusData
 from hydrus.core import HydrusExceptions
@@ -42,22 +43,9 @@ def DAEMONCheckExportFolders():
 
 class ManagerWithMainLoop( object ):
     
+    FORCED_WAIT_PERIOD = 0.05
+    
     def __init__( self, controller: "CG.ClientController.Controller", pre_loop_wait_time: int ):
-        
-        # TODO: move work_time/rest_time into this superclass
-        # maybe some methods that can be overridden to get current rest time ratio and stuff in the subclasses
-        # but otherwise this guy should take more responsibility for the mainloop code, and the subclasses should basically only implement 'dojob()' for the loop proper
-        # one logical implementation!
-        
-        # when doing this, also make sure we do anti-CPU-thrash tech on wake_from_work/idle_sleep_event. those guys should not be referred to outside of here
-        # and then we should move to a wait(), no timeout, on them
-        # and along with that, a complete revamp of manager wait and wake tech. if we want to wake every twenty mins, let's have JobScheduler or one of those guys wake us
-        # maybe premainloopwait can do it, yeah, but not in the mainloop
-        
-        # I think we want one master self._Wait command that takes time took and work_still_to_do/work_done, which is what a work packet should return to our mainloop
-        # that sleep guy decides which sleep to do and such
-        
-        # note it looks like we'll need a 'CleanUpAfterMainLoop' guy in a finally, so Subs at least can clean up
         
         self._controller = controller
         
@@ -65,11 +53,12 @@ class ManagerWithMainLoop( object ):
         
         self._lock = threading.Lock()
         
-        self._wake_from_work_sleep_event = threading.Event()
-        self._wake_from_idle_sleep_event = threading.Event()
+        self._i_am_working_or_expecting_to_work = False
+        self._wake_event = threading.Event()
         self._shutdown = False
         self._mainloop_is_finished = False
         self._serious_error_encountered = False
+        self._wake_job: HydrusThreading.SingleJob | None = None
         
         self._controller.sub( self, 'Shutdown', 'shutdown' )
         self._controller.sub( self, 'Wake', 'wake_daemons' )
@@ -103,9 +92,26 @@ class ManagerWithMainLoop( object ):
         pass
         
     
-    def _DoSingleLoop( self ):
+    def _DoSingleLoop( self, desired_work_period: float ) -> bool:
         
         raise NotImplementedError()
+        
+    
+    def _GetDesiredWorkPeriod( self ) -> float:
+        
+        raise NotImplementedError()
+        
+    
+    def _GetWaitPeriod( self, expected_work_period: float, actual_work_period: float, still_work_to_do: bool ) -> float:
+        
+        if still_work_to_do:
+            
+            return 3.0
+            
+        else:
+            
+            return 600.0
+            
         
     
     def DoPreMainLoopWait( self ):
@@ -123,9 +129,11 @@ class ManagerWithMainLoop( object ):
                 self._CheckShutdown()
                 
             
-            self._wake_from_idle_sleep_event.wait( 1 )
+            time.sleep( 1 )
             
-            if self._wake_from_idle_sleep_event.is_set():
+            if self._wake_event.is_set():
+                
+                self._wake_event.clear()
                 
                 break
                 
@@ -145,17 +153,76 @@ class ManagerWithMainLoop( object ):
             
             while True:
                 
-                self._DoSingleLoop()
+                with self._lock:
+                    
+                    self._CheckShutdown()
+                    
+                
+                #
+                
+                desired_work_period = self._GetDesiredWorkPeriod()
+                
+                start_time = HydrusTime.GetNowFloat()
+                
+                self._i_am_working_or_expecting_to_work = True
+                
+                #
+                
+                still_work_to_do = self._DoSingleLoop( desired_work_period )
+                
+                #
+                
+                self._i_am_working_or_expecting_to_work = still_work_to_do
+                
+                actual_work_period = HydrusTime.GetNowFloat() - start_time
+                
+                wait_period = self._GetWaitPeriod( desired_work_period, actual_work_period, still_work_to_do )
+                
+                #
+                
+                if wait_period > 1.0:
+                    
+                    with self._lock:
+                        
+                        self._CheckShutdown()
+                        
+                    
+                
+                #
+                
+                if self.FORCED_WAIT_PERIOD > 0.0:
+                    
+                    time.sleep( self.FORCED_WAIT_PERIOD )
+                    
+                    wait_period = max( 0.1, wait_period - self.FORCED_WAIT_PERIOD )
+                    
+                
+                if wait_period < 1.0:
+                    
+                    time.sleep( wait_period )
+                    
+                else:
+                    
+                    if self._wake_job is not None and not self._wake_job.IsWorkComplete():
+                        
+                        self._wake_job.Cancel()
+                        
+                    
+                    self._wake_job = CG.client_controller.CallLater( wait_period, self.Wake )
+                    
+                    self._wake_event.wait()
+                    
+                
+                self._wake_event.clear()
                 
             
             # ok I moved from DoMainLoop to DoSingleLoop. now we can pull common parts out no here
             # we want to push towards:
+            # fixing file maintenance so it works on a rest/work ratio thing and can work as hard as it wants on one file at a time
+            # fold 'work hard' file maintenance into the mainloop with some 'work hard' job_type filter and popup creation
+            # also rework rest/work ratio so it is user friendly
             # have work to do?
             # can work?
-            # still work to do = do work()
-            # if shutting down, dump out
-            # get a wait period( still work to do )
-            # do a wait
             
         except HydrusExceptions.DaemonShutdownException:
             
@@ -207,12 +274,14 @@ class ManagerWithMainLoop( object ):
     
     def Wake( self ):
         
-        self._wake_from_work_sleep_event.set()
-        self._wake_from_idle_sleep_event.set()
+        self._wake_event.set()
         
     
     def WakeIfNotWorking( self ):
         
-        self._wake_from_idle_sleep_event.set()
+        if not self._i_am_working_or_expecting_to_work:
+            
+            self._wake_event.set()
+            
         
     

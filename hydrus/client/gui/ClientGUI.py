@@ -161,6 +161,7 @@ def GetTagServiceKeyForMaintenance( win: QW.QWidget ):
     
     return ClientGUIDialogsQuick.SelectFromListButtons( win, 'Which service?', choice_tuples )
     
+
 def THREADUploadPending( service_key ):
     
     finished_all_uploads = False
@@ -175,8 +176,23 @@ def THREADUploadPending( service_key ):
         
         service = CG.client_controller.services_manager.GetService( service_key )
         
-        service_name = service.GetName()
-        service_type = service.GetServiceType()
+    except HydrusExceptions.DataMissing:
+        
+        HydrusData.ShowText( 'Unknown service!?' )
+        
+        return
+        
+    
+    service_name = service.GetName()
+    service_type = service.GetServiceType()
+    
+    try:
+        
+        content_types_for_this_service = set( HC.SERVICE_TYPES_TO_CONTENT_TYPES[ service_type ] )
+        
+        nums_pending = CG.client_controller.Read( 'nums_pending' )
+        
+        nums_pending_for_this_service = nums_pending[ service_key ]
         
         if service_type in HC.REPOSITORIES:
             
@@ -188,17 +204,6 @@ def THREADUploadPending( service_key ):
                 
                 return
                 
-            
-        
-        job_status.SetStatusTitle( 'uploading pending to ' + service_name )
-        
-        nums_pending = CG.client_controller.Read( 'nums_pending' )
-        
-        nums_pending_for_this_service = nums_pending[ service_key ]
-        
-        content_types_for_this_service = set( HC.SERVICE_TYPES_TO_CONTENT_TYPES[ service_type ] )
-        
-        if service_type in HC.REPOSITORIES:
             
             content_types_to_count_types_and_permissions = {
                 HC.CONTENT_TYPE_FILES : ( ( HC.SERVICE_INFO_NUM_PENDING_FILES, HC.PERMISSION_ACTION_CREATE ), ( HC.SERVICE_INFO_NUM_PETITIONED_FILES, HC.PERMISSION_ACTION_PETITION ) ),
@@ -287,6 +292,8 @@ def THREADUploadPending( service_key ):
             content_types_to_request = content_types_for_this_service
             
         
+        job_status.SetStatusTitle( 'uploading pending to ' + service_name )
+        
         if len( content_types_to_request ) == 0:
             
             return
@@ -330,7 +337,7 @@ def THREADUploadPending( service_key ):
                     job_status.DeleteGauge()
                     job_status.SetStatusText( 'cancelled' )
                     
-                    HydrusData.Print( job_status.ToString() )
+                    HydrusData.Print( f'Upload to {service_name} cancelled!' )
                     
                     job_status.FinishAndDismiss( 5 )
                     
@@ -471,7 +478,7 @@ def THREADUploadPending( service_key ):
         
         CG.client_controller.pub( 'notify_pending_upload_finished', service_key )
         
-        HydrusData.Print( job_status.ToString() )
+        HydrusData.Print( f'Finished uploading to {service_name}!' )
         
         if len( content_types_to_request ) == 0:
             
@@ -627,15 +634,15 @@ class FrameGUI( CAC.ApplicationCommandProcessorMixin, ClientGUITopLevelWindows.M
         
         self._main_vbox = QP.VBoxLayout()
         
-        self.setLayout( self._main_vbox )
-        
         self._vertical_splitter = QW.QSplitter( QC.Qt.Orientation.Horizontal, self )
         self._vertical_splitter.splitterMoved.connect( self._SaveMainVboxSplitterPosition )
         
         QP.AddToLayout( self._main_vbox, self._vertical_splitter, CC.FLAGS_EXPAND_SIZER_BOTH_WAYS )
         
-        self.setCentralWidget( QW.QWidget() )
-        self.centralWidget().setLayout( self._main_vbox )
+        self._my_central_widget = QW.QWidget( self )
+        self._my_central_widget.setLayout( self._main_vbox )
+        
+        self.setCentralWidget( self._my_central_widget )
         
         self._RebuildMainFrameLayout() # add widgets to the main vbox according to user settings
         
@@ -3492,13 +3499,13 @@ ATTACH "client.mappings.db" as external_mappings;'''
         
         ClientGUIMenus.AppendSeparator( menu )
         
-        ClientGUIMenus.AppendMenuItem( menu, 'options' + HC.UNICODE_ELLIPSIS, 'Change how the client operates.', self._ManageOptions, role = QW.QAction.MenuRole.PreferencesRole )
+        ClientGUIMenus.AppendMenuItemRole( menu, 'options' + HC.UNICODE_ELLIPSIS, 'Change how the client operates.', QW.QAction.MenuRole.PreferencesRole, self._ManageOptions )
         
         ClientGUIMenus.AppendSeparator( menu )
         
         label = 'minimise to system tray'
         
-        self._menubar_file_minimise_to_system_tray = ClientGUIMenus.AppendMenuItem( menu, label, 'Hide the client to an icon on your system tray.', self._SystemTrayHide, role = QW.QAction.MenuRole.ApplicationSpecificRole )
+        self._menubar_file_minimise_to_system_tray = ClientGUIMenus.AppendMenuItemRole( menu, label, 'Hide the client to an icon on your system tray.', QW.QAction.MenuRole.ApplicationSpecificRole, self._SystemTrayHide )
         
         ClientGUIMenus.AppendSeparator( menu )
         
@@ -3506,10 +3513,10 @@ ATTACH "client.mappings.db" as external_mappings;'''
         
         if not we_borked_linux_pyinstaller:
             
-            ClientGUIMenus.AppendMenuItem( menu, 'restart', 'Shut the client down and then start it up again.', self.TryToExit, role = QW.QAction.MenuRole.ApplicationSpecificRole, restart = True )
+            ClientGUIMenus.AppendMenuItemRole( menu, 'restart', 'Shut the client down and then start it up again.', QW.QAction.MenuRole.ApplicationSpecificRole, self.TryToExit, restart = True )
             
         
-        ClientGUIMenus.AppendMenuItem( menu, 'exit', 'Shut the client down.', self.TryToExit, role = QW.QAction.MenuRole.QuitRole )
+        ClientGUIMenus.AppendMenuItemRole( menu, 'exit', 'Shut the client down.', QW.QAction.MenuRole.QuitRole, self.TryToExit )
         
         return ( menu, '&file' )
         
@@ -3530,7 +3537,6 @@ ATTACH "client.mappings.db" as external_mappings;'''
         ClientGUIMenus.AppendMenuIconItem( links, 'x', 'Open hydrus dev\'s X account, where he makes general progress updates and emergency notifications.', CC.global_icons().x, ClientGUIExecutableActions.OpenExternallyURLDefault, self, 'https://x.com/hydrusnetwork' )
         ClientGUIMenus.AppendMenuIconItem( links, 'tumblr', 'Open hydrus dev\'s tumblr, where he makes release posts and other status updates.', CC.global_icons().tumblr, ClientGUIExecutableActions.OpenExternallyURLDefault, self, 'https://hydrus.tumblr.com/' )
         ClientGUIMenus.AppendMenuIconItem( links, 'discord', 'Open a discord channel where many hydrus users congregate. Hydrus dev visits regularly.', CC.global_icons().discord, ClientGUIExecutableActions.OpenExternallyURLDefault, self, 'https://discord.gg/wPHPCUZ' )
-        ClientGUIMenus.AppendMenuIconItem( links, 'patreon', 'Open hydrus dev\'s patreon, which lets you support development.', CC.global_icons().patreon, ClientGUIExecutableActions.OpenExternallyURLDefault, self, 'https://www.patreon.com/hydrus_dev' )
         
         ClientGUIMenus.AppendMenu( menu, links, 'links' )
         
@@ -3740,8 +3746,8 @@ ATTACH "client.mappings.db" as external_mappings;'''
         
         ClientGUIMenus.AppendSeparator( menu )
         
-        ClientGUIMenus.AppendMenuItem( menu, 'about Qt', 'See information about the Qt framework.', QW.QMessageBox.aboutQt, self, role = QW.QAction.MenuRole.AboutQtRole )
-        ClientGUIMenus.AppendMenuItem( menu, 'about', 'See this client\'s version and other information.', self._AboutWindow, role = QW.QAction.MenuRole.AboutRole )
+        ClientGUIMenus.AppendMenuItemRole( menu, 'about Qt', 'See information about the Qt framework.', QW.QAction.MenuRole.AboutQtRole, QW.QMessageBox.aboutQt, self )
+        ClientGUIMenus.AppendMenuItemRole( menu, 'about', 'See this client\'s version and other information.', QW.QAction.MenuRole.AboutRole, self._AboutWindow )
         
         return ( menu, '&help' )
         
@@ -3817,7 +3823,7 @@ ATTACH "client.mappings.db" as external_mappings;'''
         
         ClientGUIMenus.AppendMenuItem( submenu, 'review bandwidth usage and edit rules', 'See where you are consuming data.', self._ReviewBandwidth )
         ClientGUIMenus.AppendMenuItem( submenu, 'review current network jobs', 'Review the jobs currently running in the network engine.', self._ReviewNetworkJobs )
-        ClientGUIMenus.AppendMenuItem( submenu, 'review session cookies', 'Review and edit which cookies you have for which network contexts.', self._ReviewNetworkSessions )
+        ClientGUIMenus.AppendMenuItem( submenu, 'review cookies', 'Review and edit which cookies you have for which network contexts.', self._ReviewNetworkSessions )
         ClientGUIMenus.AppendMenuItem( submenu, 'manage http headers' + HC.UNICODE_ELLIPSIS, 'Configure how the client talks to the network.', self._ManageNetworkHeaders )
         
         ClientGUIMenus.AppendMenu( menu, submenu, 'data' )
@@ -6083,7 +6089,7 @@ ATTACH "client.mappings.db" as external_mappings;'''
     
     def _ReviewNetworkSessions( self ):
         
-        frame = ClientGUITopLevelWindowsPanels.FrameThatTakesScrollablePanel( self, 'review session cookies' )
+        frame = ClientGUITopLevelWindowsPanels.FrameThatTakesScrollablePanel( self, 'review cookies' )
         
         panel = ClientGUINetwork.ReviewNetworkSessionsPanel( frame, self._controller.network_engine.session_manager )
         
@@ -6397,6 +6403,7 @@ ATTACH "client.mappings.db" as external_mappings;'''
             
             for i in indices:
                 
+                # noinspection protected-member
                 CG.client_controller.CallLaterQtSafe( self, t, 'test job', page_of_pages._ClosePage, i )
                 
                 t += 0.25
@@ -6422,7 +6429,8 @@ ATTACH "client.mappings.db" as external_mappings;'''
             t = 0.5
             
             CG.client_controller.CallLaterQtSafe( self, t, 'test job', page.SetSearchFocus )
-            
+
+            # noinspection protected-member
             ac_widget = page.GetSidebar()._tag_autocomplete._text_ctrl
             
             t += 0.5
@@ -7706,6 +7714,30 @@ The password is cleartext here but obscured in the entry dialog. Enter a blank p
             
         
     
+    def ClosePage( self, page_key: bytes ):
+        
+        page = self._notebook.GetPageFromPageKey( page_key )
+        
+        if page is None:
+            
+            raise HydrusExceptions.DataMissing( 'Could not find that page!' )
+            
+        
+        if page is self._notebook:
+            
+            raise HydrusExceptions.BadRequestException( 'Cannot close the top-level pages notebook!' )
+            
+        
+        notebook = ClientGUIPages.GetParentNotebook( page )
+        
+        index = notebook.indexOf( page )
+        
+        if not notebook.ClosePage( index, polite = False ):
+            
+            raise HydrusExceptions.DataMissing( 'Could not find that page!' )
+            
+        
+    
     def CreateNewSubscriptionGapDownloader( self, gug_key_and_name, query_text, import_options_container, file_limit ):
         
         page = self._notebook.GetOrMakeGalleryDownloaderPage( desired_page_name = 'subscription gap downloaders', select_page = True )
@@ -8072,6 +8104,11 @@ The password is cleartext here but obscured in the entry dialog. Enter a blank p
             
         
         return media_viewers
+        
+    
+    def GetMenubar( self ) -> QW.QMenuBar:
+        
+        return self._menubar
         
     
     def GetNotebookCurrentPage( self ):

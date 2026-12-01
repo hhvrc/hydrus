@@ -1,3 +1,4 @@
+import collections.abc
 import os
 import time
 
@@ -33,6 +34,7 @@ from hydrus.client.gui.panels import ClientGUIScrolledPanels
 from hydrus.client.gui.search import ClientGUIACDropdown
 from hydrus.client.gui.widgets import ClientGUICommon
 from hydrus.client.gui.widgets import ClientGUIPathWidgets
+from hydrus.client.media import ClientMediaSingle
 from hydrus.client.media import ClientMediaSort
 from hydrus.client.metadata import ClientContentUpdates
 from hydrus.client.metadata import ClientMetadataMigrationExporters
@@ -42,13 +44,13 @@ from hydrus.client.search import ClientSearchFileSearchContext
 
 class EditExportFoldersPanel( ClientGUIScrolledPanels.EditPanel ):
     
-    def __init__( self, parent, export_folders ):
+    def __init__( self, parent, export_folders: collections.abc.Collection[ ClientExportingFiles.ExportFolder ] ):
         
         super().__init__( parent )
         
         self._export_folders_panel = ClientGUIListCtrl.BetterListCtrlPanel( self )
         
-        model = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_EXPORT_FOLDERS.ID, self._ConvertExportFolderToDisplayTuple, self._ConvertExportFolderToSortTuple )
+        model: ClientGUIListCtrl.HydrusListItemModel[ ClientExportingFiles.ExportFolder ] = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_EXPORT_FOLDERS.ID, self._ConvertExportFolderToDisplayTuple, self._ConvertExportFolderToSortTuple )
         
         self._export_folders = ClientGUIListCtrl.BetterListCtrlTreeView( self._export_folders_panel, 4, model, use_simple_delete = True, activation_callback = self._Edit, max_height_num_chars = 12 )
         
@@ -57,6 +59,10 @@ class EditExportFoldersPanel( ClientGUIScrolledPanels.EditPanel ):
         self._export_folders_panel.AddButton( 'add', self._AddFolder )
         self._export_folders_panel.AddButton( 'edit', self._Edit, enabled_only_on_single_selection = True )
         self._export_folders_panel.AddDeleteButton()
+        
+        self._export_folders_panel.AddSeparator()
+        
+        self._export_folders_panel.AddImportExportButtons( ( ClientExportingFiles.ExportFolder, ), tuple(), self._AddRaw )
         
         #
         
@@ -68,7 +74,14 @@ class EditExportFoldersPanel( ClientGUIScrolledPanels.EditPanel ):
         
         intro = 'Here you can set the client to regularly export a certain query to a particular location.'
         
-        QP.AddToLayout( vbox, ClientGUICommon.BetterStaticText(self,intro), CC.FLAGS_EXPAND_PERPENDICULAR )
+        warning = 'WARNING: Be careful with export/import/duplicate. Some things like service references are not likely to transfer well across clients, so double-check anything you migrate. Watch out for two export folders pointed at the same location, too!'
+        
+        warning_st = ClientGUICommon.BetterStaticText( self, warning )
+        warning_st.setWordWrap( True )
+        warning_st.setObjectName( 'HydrusWarning' )
+        
+        QP.AddToLayout( vbox, ClientGUICommon.BetterStaticText( self, intro ), CC.FLAGS_EXPAND_PERPENDICULAR )
+        QP.AddToLayout( vbox, warning_st, CC.FLAGS_EXPAND_PERPENDICULAR )
         QP.AddToLayout( vbox, self._export_folders_panel, CC.FLAGS_EXPAND_BOTH_WAYS )
         
         self.widget().setLayout( vbox )
@@ -135,11 +148,16 @@ class EditExportFoldersPanel( ClientGUIScrolledPanels.EditPanel ):
                 
                 export_folder = panel.GetValue()
                 
-                export_folder.SetNonDupeName( self._GetExistingNames(), do_casefold = True )
-                
-                self._export_folders.AddData( export_folder, select_sort_and_scroll = True )
+                self._AddRaw( export_folder )
                 
             
+        
+    
+    def _AddRaw( self, export_folder: ClientExportingFiles.ExportFolder ):
+        
+        export_folder.SetNonDupeName( self._GetExistingNames(), do_casefold = True )
+        
+        self._export_folders.AddData( export_folder, select_sort_and_scroll = True )
         
     
     def _ConvertExportFolderToDisplayTuple( self, export_folder: ClientExportingFiles.ExportFolder ):
@@ -589,7 +607,9 @@ If you select synchronise, be careful!'''
 
 class ReviewExportFilesPanel( ClientGUIScrolledPanels.ReviewPanel ):
     
-    def __init__( self, parent, flat_media, do_export_and_then_quit = False ):
+    def __init__( self, parent, flat_media: list[ ClientMediaSingle.MediaSingle ], do_export_and_then_quit = False ):
+        
+        # TODO: Convert this guy to MediaResults instead of MediaSingle
         
         super().__init__( parent )
         
@@ -611,7 +631,7 @@ class ReviewExportFilesPanel( ClientGUIScrolledPanels.ReviewPanel ):
         
         self._tags_box.setMinimumSize( QC.QSize( 220, 300 ) )
         
-        model = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_EXPORT_FILES.ID, self._ConvertDataToDisplayTuple, self._ConvertDataToSortTuple )
+        model: ClientGUIListCtrl.HydrusListItemModel[ ClientMediaSingle.MediaSingle ] = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_EXPORT_FILES.ID, self._ConvertDataToDisplayTuple, self._ConvertDataToSortTuple )
         
         self._paths = ClientGUIListCtrl.BetterListCtrlTreeView( self, 12, model, delete_key_callback = self._DeletePaths )
         
@@ -723,7 +743,7 @@ class ReviewExportFilesPanel( ClientGUIScrolledPanels.ReviewPanel ):
             
         
     
-    def _ConvertDataToDisplayTuple( self, media ):
+    def _ConvertDataToDisplayTuple( self, media: ClientMediaSingle.MediaSingle ):
         
         directory = self._directory_picker.GetPath()
         
@@ -752,7 +772,7 @@ class ReviewExportFilesPanel( ClientGUIScrolledPanels.ReviewPanel ):
         return ( pretty_number, pretty_mime, pretty_path )
         
     
-    def _ConvertDataToSortTuple( self, media ):
+    def _ConvertDataToSortTuple( self, media: ClientMediaSingle.MediaSingle ):
         
         directory = self._directory_picker.GetPath()
         

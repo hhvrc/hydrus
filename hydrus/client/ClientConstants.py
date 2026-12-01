@@ -566,7 +566,7 @@ zoom_string_lookup = {
     ZOOM_NEAREST : 'nearest neighbour',
     ZOOM_LINEAR : 'bilinear interpolation',
     ZOOM_AREA : 'pixel area resampling',
-    ZOOM_CUBIC : '4x4 bilinear interpolation',
+    ZOOM_CUBIC : 'bicubic interpolation',
     ZOOM_LANCZOS4 : '8x8 Lanczos interpolation'
 }
 
@@ -828,7 +828,6 @@ class GlobalIcons( object ):
         self.x = self._GetSVGOrPNGPathIcon( 'x' )
         self.tumblr = self._GetSVGOrPNGPathIcon( 'tumblr' )
         self.discord = self._GetSVGOrPNGPathIcon( 'discord' )
-        self.patreon = self._GetSVGOrPNGPathIcon( 'patreon' )
         
         # svgs I've done:
         
