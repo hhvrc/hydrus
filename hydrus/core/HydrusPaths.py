@@ -648,21 +648,10 @@ def FigureOutDBDir( arg_db_dir: str | None ):
 
     elif arg_db_dir is None:
 
-        if HC.RUNNING_FROM_MACOS_APP:
-            
-            if HC.USERPATH_DB_DIR is None:
-                
-                raise Exception( 'The userpath (for macOS App database) could not be determined!' )
-                
-            
-            db_dir = HC.USERPATH_DB_DIR
-            
-        else:
-            
-            db_dir = HC.DEFAULT_DB_DIR
-            
-            switching_to_userpath_is_ok = True
-            
+        db_dir = HC.DEFAULT_DB_DIR
+        
+        switching_to_userpath_is_ok = True
+        
     else:
         
         db_dir = arg_db_dir
