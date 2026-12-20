@@ -813,8 +813,8 @@ class ClientFilesManager( object ):
         self._controller.new_options.SetBoolean( 'pause_subs_sync', True )
         self._controller.new_options.SetBoolean( 'pause_all_file_queues', True )
         
-        self._controller.new_options.SetBoolean( 'file_maintenance_during_idle', True )
-        self._controller.new_options.SetBoolean( 'file_maintenance_during_active', True )
+        self._controller.new_options.SetBoolean( 'file_maintenance_during_idle', False )
+        self._controller.new_options.SetBoolean( 'file_maintenance_during_active', False )
         
         HydrusData.ShowText( 'A critical drive error has occurred. All importers--subscriptions, import folders, and paged file import queues--have been paused. All file maintenance has been paused. Once the issue is clear, restart the client and resume your imports and file maintenance under the file, network, and database menus!' )
         
