@@ -1,6 +1,8 @@
 from hydrus.core import HydrusData
+from hydrus.core import HydrusExceptions
 from hydrus.core import HydrusSerialisable
 
+from hydrus.client import ClientThreading
 from hydrus.client.executables import ClientExecutableActualCall
 from hydrus.client.executables import ClientExecutablePipelines
 from hydrus.client.executables import ClientExecutableResponses
@@ -96,9 +98,23 @@ class CallableSocket(HydrusSerialisable.SerialisableBaseNamed):
             
         
     
-    def Call( self, input_params: dict[ int, str | list[ str ] ] ) -> ClientExecutableResponses.ExecutableCallResponse:
+    def Call( self, input_params: dict[ int, str | list[ str ] ], job_status: ClientThreading.JobStatus | None = None ) -> ClientExecutableResponses.ExecutableCallResponse:
         
-        return self._actual_call.Call( input_params )
+        response = self._actual_call.Call( input_params, job_status = job_status )
+        
+        if ClientExecutablePipelines.PipelineTypeExpectsToParse( self._pipeline_type ):
+            
+            try:
+                
+                response.parsed_posts = self._page_parser.Parse( {}, response.raw_parsable_response )
+                
+            except Exception as e:
+                
+                raise HydrusExceptions.ExecutableException( f'Unfortunately there was a problem parsing the response from the call: {e}' ) from e
+                
+            
+        
+        return response
         
     
     def CheckLooksOkForImport( self ):

@@ -95,6 +95,18 @@ class ClientDBMediaResults( ClientDBModule.ClientDBModule ):
         return hashes_that_need_refresh
         
     
+    def ForceFiletype( self, hashes, mime ):
+        
+        hash_ids_to_hashes = self.modules_hashes_local_cache.GetHashIdsToHashes( hashes = hashes )
+        
+        for hash_id in hash_ids_to_hashes.keys():
+            
+            self.modules_files_metadata_basic.SetForcedFiletype( hash_id, mime )
+            
+        
+        self.ForceRefreshFileInfoManagers( hash_ids_to_hashes )
+        
+    
     def ForceRefreshFileInfoManagers( self, hash_ids_to_hashes: dict ):
         
         hash_ids = list( hash_ids_to_hashes.keys() )
@@ -377,7 +389,7 @@ class ClientDBMediaResults( ClientDBModule.ClientDBModule ):
             
             seen_service_ids_to_seen_tag_ids = HydrusData.BuildKeyToSetDict( ( ( tag_service_id, tag_id ) for ( hash_id, ( tag_service_id, status, tag_id ) ) in current_and_pending_storage_tag_data ) )
             
-            seen_service_ids_to_tag_ids_to_implied_tag_ids = { tag_service_id : self.modules_tag_display.GetTagsToImplies( ClientTags.TAG_DISPLAY_DISPLAY_ACTUAL, tag_service_id, tag_ids ) for ( tag_service_id, tag_ids ) in seen_service_ids_to_seen_tag_ids.items() }
+            seen_service_ids_to_tag_ids_to_implied_tag_ids = { tag_service_id : self.modules_tag_display.GetTagIdsToTagIdsTheyImply( ClientTags.TAG_DISPLAY_DISPLAY_ACTUAL, tag_service_id, tag_ids ) for ( tag_service_id, tag_ids ) in seen_service_ids_to_seen_tag_ids.items() }
             
             display_tag_data = []
             

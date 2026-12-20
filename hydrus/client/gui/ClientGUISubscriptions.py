@@ -18,11 +18,13 @@ from hydrus.core import HydrusTime
 
 from hydrus.client import ClientConstants as CC
 from hydrus.client import ClientGlobals as CG
+from hydrus.client import ClientStrings
 from hydrus.client.gui import ClientGUIAsync
 from hydrus.client.gui import ClientGUIDialogsDocumentation
 from hydrus.client.gui import ClientGUIDialogsMessage
 from hydrus.client.gui import ClientGUIDialogsQuick
 from hydrus.client.gui import ClientGUIFunctions
+from hydrus.client.gui import ClientGUIStringPanels
 from hydrus.client.gui import ClientGUITopLevelWindowsPanels
 from hydrus.client.gui import QtPorting as QP
 from hydrus.client.gui.importing import ClientGUIFileSeedCache
@@ -43,6 +45,7 @@ from hydrus.client.importing import ClientImportSubscriptionQuery
 from hydrus.client.importing import ClientImportSubscriptionLegacy # keep this here so the serialisable stuff is registered, it has to be imported somewhere
 from hydrus.client.importing.options import ImportOptionsConstants as IOC
 from hydrus.client.importing.options import ImportOptionsContainer
+from hydrus.client.parsing import ClientParsing
 
 def DoAliveOrDeadCheck( win: QW.QWidget, subscriptions: collections.abc.Collection[ ClientImportSubscriptions.Subscription ], query_headers: collections.abc.Collection[ ClientImportSubscriptionQuery.SubscriptionQueryHeader ] ):
     
@@ -320,6 +323,7 @@ class EditSubscriptionPanel( ClientGUIScrolledPanels.EditPanel ):
         queries_panel.AddButton( 'add', self._AddQuery )
         queries_panel.AddButton( 'copy queries', self._CopyQueries, enabled_only_on_selection = True )
         queries_panel.AddButton( 'paste queries', self._PasteQueries )
+        queries_panel.AddButton( 'edit query texts', self._EditQueryTexts, enabled_only_on_selection = True )
         queries_panel.AddButton( 'edit', self._EditQuery, enabled_only_on_single_selection = True )
         queries_panel.AddDeleteButton()
         queries_panel.AddSeparator()
@@ -918,7 +922,117 @@ class EditSubscriptionPanel( ClientGUIScrolledPanels.EditPanel ):
                 
             
         
+    
+    def _EditQueryTexts( self ):
         
+        query_texts = []
+        
+        selected_query_headers = self._query_headers.GetData( only_selected = True )
+        
+        if len( selected_query_headers ) == 0:
+            
+            return
+            
+        
+        for query_header in selected_query_headers:
+            
+            query_texts.append( query_header.GetQueryText() )
+            
+        
+        string_converter = ClientStrings.StringConverter()
+        
+        with ClientGUITopLevelWindowsPanels.DialogEdit( self, 'edit string converter', frame_key = 'deeply_nested_dialog' ) as dlg:
+            
+            test_data = ClientParsing.ParsingTestData( {}, query_texts )
+            
+            panel = ClientGUIStringPanels.EditStringConverterPanel( dlg, string_converter, test_data = test_data )
+            
+            dlg.SetPanel( panel )
+            
+            if dlg.exec() == QW.QDialog.DialogCode.Accepted:
+                
+                final_string_converter = panel.GetValue()
+                
+                all_query_summary_strings = []
+                
+                try:
+                    
+                    existing_lower_query_texts = set( self._GetCurrentLowerQueryTextsToHumanNames().keys() )
+                    
+                    for query_header in selected_query_headers:
+                        
+                        query_text = query_header.GetQueryText()
+                        
+                        edited_query_text = final_string_converter.Convert( query_text )
+                        
+                        query_summary_string = f'"{query_text}" -> "{edited_query_text}"'
+                        
+                        if edited_query_text == '':
+                            
+                            query_summary_string += ' (LOOKS EMPTY!!)'
+                            
+                        elif edited_query_text != query_text and edited_query_text.lower() in existing_lower_query_texts:
+                            
+                            query_summary_string += ' (LOOKS LIKE A DUPLICATE NAME CONFLICT!)'
+                            
+                        
+                        all_query_summary_strings.append( query_summary_string )
+                        
+                        existing_lower_query_texts.add( edited_query_text.lower() )
+                        
+                    
+                except HydrusExceptions.StringConvertException as e:
+                    
+                    ClientGUIDialogsMessage.ShowWarning( self, f'Sorry, that conversion raised an error when I tried to apply it to the query texts: {e}' )
+                    
+                    return
+                    
+                
+                if len( all_query_summary_strings ) > 10:
+                    
+                    num_extra = len( all_query_summary_strings ) - 10
+                    all_query_summary_strings = all_query_summary_strings[:10]
+                    all_query_summary_strings.append( f'...and {HydrusNumbers.ToHumanInt(num_extra)} more' )
+                    
+                
+                summary = 'Does this look correct?'
+                summary += '\n\n'
+                summary += '\n'.join( all_query_summary_strings )
+                
+                result = ClientGUIDialogsQuick.GetYesNo( self, summary, yes_label = 'do it', no_label = 'forget it' )
+                
+                if result == QW.QDialog.DialogCode.Accepted:
+                    
+                    existing_lower_query_texts = set( self._GetCurrentLowerQueryTextsToHumanNames().keys() )
+                    
+                    for query_header in selected_query_headers:
+                        
+                        query_text = query_header.GetQueryText()
+                        
+                        edited_query_text = final_string_converter.Convert( query_text )
+                        
+                        if edited_query_text == '':
+                            
+                            ClientGUIDialogsMessage.ShowWarning( self, f'Sorry, the conversion of "{query_text}" make an empty string! Breaking out now.' )
+                            
+                            break
+                            
+                        elif edited_query_text != query_text and edited_query_text.lower() in existing_lower_query_texts:
+                            
+                            ClientGUIDialogsMessage.ShowWarning( self, f'Sorry, the conversion of "{query_text}" -> "{edited_query_text}" could not happen, because that edited query text already exists! Breaking out now.' )
+                            
+                            break
+                            
+                        
+                        existing_lower_query_texts.add( edited_query_text.lower() )
+                        
+                        query_header.SetQueryText( edited_query_text )
+                        
+                    
+                    self._query_headers.UpdateDatas( selected_query_headers )
+                    
+                
+            
     
     def _GetCurrentLowerQueryTextsToHumanNames( self ):
         
